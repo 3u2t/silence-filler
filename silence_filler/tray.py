@@ -15,12 +15,25 @@ from .icon import make_icon
 
 log = logging.getLogger(__name__)
 
+_icon: pystray.Icon | None = None
+
 
 def _make_image(filler) -> Image.Image:
     return make_icon(filler.enabled, getattr(filler, "_auto_active", False))
 
 
-def run_tray(filler) -> None:
+def stop_tray() -> None:
+    """Stop the tray loop from another thread (used by --quit)."""
+    icon = _icon
+    if icon is not None:
+        try:
+            icon.stop()
+        except Exception:
+            log.debug("Could not stop the tray icon", exc_info=True)
+
+
+def run_tray(filler, show_settings: bool = False) -> None:
+    global _icon
     def on_toggle(icon, item):
         filler.set_enabled(not filler.enabled)
         icon.update_menu()
@@ -73,6 +86,7 @@ def run_tray(filler) -> None:
     )
 
     icon = pystray.Icon("silence-filler", _make_image(filler), "Silence Filler", menu)
+    _icon = icon
 
     def updater():
         last_icon_key = None
@@ -91,6 +105,13 @@ def run_tray(filler) -> None:
     def setup(icon):
         icon.visible = True
         threading.Thread(target=updater, name="tray-updater", daemon=True).start()
+        if show_settings:
+            timer = threading.Timer(0.4, lambda: on_settings(icon, None))
+            timer.daemon = True
+            timer.start()
 
-    icon.run(setup=setup)
-    filler.wait(3)
+    try:
+        icon.run(setup=setup)
+    finally:
+        _icon = None
+        filler.wait(3)

@@ -8,6 +8,12 @@ config.json
 silence-filler.log
 silence-filler.log.*
 
+# Build output
+build/
+dist/
+*.spec
+!packaging/*.spec
+
 # Editors
 .vscode/
 .idea/

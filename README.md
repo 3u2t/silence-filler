@@ -23,7 +23,22 @@ No Spotify account, API key, or Premium subscription is involved. Playback is co
 
 - Windows 10 or 11
 - The Spotify desktop app (the web player doesn't expose SMTC controls)
-- Python 3.10+ (developed on 3.12)
+- Python 3.10+ only if you run from source or build the executable (developed on 3.12)
+
+## Install as a Windows app
+
+The repo includes a small PyInstaller build and a per-user installer. The installed copy is a single `SilenceFiller.exe`, so Python is not needed on the machine that runs it.
+
+```powershell
+.\build.ps1
+powershell -ExecutionPolicy Bypass -File .\packaging\install.ps1
+```
+
+`build.ps1` creates `dist\SilenceFiller.exe` and installs PyInstaller into `.venv` if it isn't there yet. The installer copies the exe to `%LOCALAPPDATA%\Programs\Silence Filler`, adds a Start Menu entry, registers the app under Settings > Apps, and creates an autostart shortcut. On the first install it also picks up your existing `config.json`.
+
+After that, search for "Silence Filler" in the Start Menu. Launching it opens the settings window; autostart starts it quietly in the tray. Uninstall it from Settings > Apps > Installed apps, or run `uninstall.ps1` from the install folder.
+
+The installed version keeps its settings and log in `%APPDATA%\Silence Filler`. The source version keeps them next to `app.py`.
 
 ## Setup
 
@@ -89,7 +104,7 @@ Changes apply as soon as you hit Save. No restart needed.
 
 ## Configuration
 
-Settings are stored in `config.json` next to the app. You shouldn't need to touch it, but here's what's in there:
+Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed app, and in `config.json` next to `app.py` when running from source. You shouldn't need to touch it, but here's what's in there:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -152,6 +167,10 @@ A few details that matter in practice:
 - Run `start-console.bat` to see errors.
 
 ## Uninstall
+
+If you installed the app: open Settings > Apps > Installed apps, find "Silence Filler", and choose Uninstall. The uninstaller removes the Start Menu entry, autostart, and the program files. Your settings in `%APPDATA%\Silence Filler` are kept unless you remove them yourself.
+
+If you run from source:
 
 1. Quit from the tray menu.
 2. Remove the autostart entry (see above).

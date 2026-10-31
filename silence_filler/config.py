@@ -3,10 +3,30 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent.parent
+
+def _data_dir() -> Path:
+    """Where config and log live.
+
+    A frozen (installed) build keeps its state in %APPDATA%, so the program
+    folder stays read-only and an update does not overwrite user settings.
+    Running from source keeps the old behaviour and writes next to app.py.
+    """
+    override = os.environ.get("SILENCE_FILLER_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
+    if getattr(sys, "frozen", False):
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "Silence Filler"
+        return Path.home() / "AppData" / "Roaming" / "Silence Filler"
+    return Path(__file__).resolve().parent.parent
+
+
+APP_DIR = _data_dir()
 CONFIG_PATH = APP_DIR / "config.json"
 LOG_PATH = APP_DIR / "silence-filler.log"
 
@@ -145,6 +165,7 @@ class Config:
 
     def save(self) -> None:
         data = {f.name: getattr(self, f.name) for f in fields(Config)}
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         CONFIG_PATH.write_text(
             json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )

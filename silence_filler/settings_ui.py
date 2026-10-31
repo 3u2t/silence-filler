@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 import psutil
 
 from .config import CONFIG_PATH, LOG_PATH, Config
+from .shortcuts import is_autostart_enabled, set_autostart
 
 log = logging.getLogger(__name__)
 
@@ -275,8 +276,19 @@ class SettingsWindow:
             variable=self.var_mic,
         ).grid(row=row + 3, column=0, columnspan=2, sticky="w", pady=3)
 
+        try:
+            autostart = is_autostart_enabled()
+        except Exception:
+            autostart = False
+        self.var_autostart = tk.BooleanVar(value=autostart)
+        ttk.Checkbutton(
+            tab,
+            text="Beim Anmelden automatisch starten",
+            variable=self.var_autostart,
+        ).grid(row=row + 4, column=0, columnspan=2, sticky="w", pady=(8, 3))
+
         status = ttk.LabelFrame(tab, text="Aktuell", padding=(12, 8))
-        status.grid(row=row + 4, column=0, columnspan=2, sticky="ew", pady=(20, 0))
+        status.grid(row=row + 5, column=0, columnspan=2, sticky="ew", pady=(20, 0))
         self.var_status = tk.StringVar(value=getattr(self.filler, "status", "–"))
         ttk.Label(
             status, textvariable=self.var_status, font=("Segoe UI", 10, "bold")
@@ -614,6 +626,16 @@ class SettingsWindow:
                 parent=self.root,
             )
             return
+
+        try:
+            set_autostart(bool(self.var_autostart.get()))
+        except Exception as exc:
+            log.exception("Could not update autostart")
+            messagebox.showwarning(
+                "Autostart",
+                f"Der Autostart konnte nicht geändert werden:\n{exc}",
+                parent=self.root,
+            )
 
         self.filler.apply_settings()
         self._close()
