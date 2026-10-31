@@ -88,6 +88,7 @@ Changes apply as soon as you hit Save. No restart needed.
 - Start Spotify when it's closed, and whether to start it minimized.
 - Start playing immediately on launch if the PC is already silent.
 - Stay paused while the microphone is in use.
+- Start with Windows (adds or removes the Startup shortcut).
 
 **Exceptions**
 
