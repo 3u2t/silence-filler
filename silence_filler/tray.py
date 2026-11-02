@@ -68,6 +68,12 @@ def run_tray(filler, show_settings: bool = False) -> None:
             close_settings()
         except Exception:
             pass
+        try:
+            from .hotkeys import stop as stop_hotkeys
+
+            stop_hotkeys()
+        except Exception:
+            pass
         filler.stop()
         icon.stop()
 

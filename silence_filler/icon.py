@@ -46,11 +46,11 @@ def make_icon(enabled: bool = True, playing: bool = False, size: int = 64) -> Im
     return img
 
 
-def save_icon(path: str | Path, enabled: bool = True) -> None:
+def save_icon(path: str | Path) -> None:
     """Write a multi-size Windows .ico for shortcuts and the executable."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    make_icon(enabled, False, _BASE).save(
+    make_icon(True, False, _BASE).save(
         path,
         format="ICO",
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],

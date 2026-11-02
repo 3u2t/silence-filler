@@ -1,15 +1,14 @@
 [CmdletBinding()]
 param(
     [switch]$NoAutostart,
-    [switch]$NoLaunch,
-    [switch]$NoDesktopShortcuts
+    [switch]$NoLaunch
 )
 
 $ErrorActionPreference = "Stop"
 
 $AppName = "Silence Filler"
 $AppId = "3u2t.SilenceFiller"
-$Version = "1.2.0"
+$Version = "1.3.0"
 
 $Root = Split-Path -Parent $PSScriptRoot
 $SourceExe = Join-Path $Root "dist\SilenceFiller.exe"
@@ -22,7 +21,6 @@ $StartupShortcut = Join-Path $StartMenuDir "Startup\$AppName.lnk"
 $DesktopDir = [Environment]::GetFolderPath("Desktop")
 $EnableShortcut = Join-Path $DesktopDir "$AppName aktivieren.lnk"
 $DisableShortcut = Join-Path $DesktopDir "$AppName deaktivieren.lnk"
-$DisabledIcon = Join-Path $InstallDir "silence-filler-off.ico"
 
 if (-not (Test-Path $SourceExe)) {
     throw "SilenceFiller.exe fehlt. Bitte zuerst build.ps1 ausfuehren."
@@ -45,10 +43,6 @@ Copy-Item -Path $SourceExe -Destination $InstalledExe -Force
 Copy-Item -Path (Join-Path $Root "README.md") -Destination (Join-Path $InstallDir "README.md") -Force
 Copy-Item -Path (Join-Path $Root "LICENSE") -Destination (Join-Path $InstallDir "LICENSE") -Force
 Copy-Item -Path (Join-Path $PSScriptRoot "uninstall.ps1") -Destination (Join-Path $InstallDir "uninstall.ps1") -Force
-$disabledIconSource = Join-Path $Root "assets\silence-filler-off.ico"
-if (Test-Path $disabledIconSource) {
-    Copy-Item -Path $disabledIconSource -Destination $DisabledIcon -Force
-}
 
 Set-Content -Path (Join-Path $InstallDir ".silence-filler-install") -Value $Version -Encoding ASCII
 
@@ -71,32 +65,11 @@ $shortcut.Description = "Spotify bei Stille automatisch starten"
 $shortcut.IconLocation = "$InstalledExe,0"
 $shortcut.Save()
 
-if ($NoDesktopShortcuts) {
-    Remove-Item -Path $EnableShortcut -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $DisableShortcut -Force -ErrorAction SilentlyContinue
-} else {
-    $enableLink = $shell.CreateShortcut($EnableShortcut)
-    $enableLink.TargetPath = $InstalledExe
-    $enableLink.Arguments = "--enable"
-    $enableLink.WorkingDirectory = $InstallDir
-    $enableLink.WindowStyle = 7
-    $enableLink.Description = "Autofill einschalten"
-    $enableLink.IconLocation = "$InstalledExe,0"
-    $enableLink.Save()
-
-    $disableLink = $shell.CreateShortcut($DisableShortcut)
-    $disableLink.TargetPath = $InstalledExe
-    $disableLink.Arguments = "--disable"
-    $disableLink.WorkingDirectory = $InstallDir
-    $disableLink.WindowStyle = 7
-    $disableLink.Description = "Autofill ausschalten"
-    if (Test-Path $DisabledIcon) {
-        $disableLink.IconLocation = "$DisabledIcon,0"
-    } else {
-        $disableLink.IconLocation = "$InstalledExe,0"
-    }
-    $disableLink.Save()
-}
+# Older 1.2 builds put enable/disable shortcuts on the desktop. The global
+# hotkeys replace them, so remove the old shortcuts on upgrade.
+Remove-Item -Path $EnableShortcut -Force -ErrorAction SilentlyContinue
+Remove-Item -Path $DisableShortcut -Force -ErrorAction SilentlyContinue
+Remove-Item -Path (Join-Path $InstallDir "silence-filler-off.ico") -Force -ErrorAction SilentlyContinue
 
 if ($NoAutostart) {
     Remove-Item -Path $StartupShortcut -Force -ErrorAction SilentlyContinue
@@ -179,12 +152,6 @@ try {
     if (Test-Path $StartupShortcut) {
         [SilenceFillerAppId]::Set($StartupShortcut, $AppId)
     }
-    if (Test-Path $EnableShortcut) {
-        [SilenceFillerAppId]::Set($EnableShortcut, $AppId)
-    }
-    if (Test-Path $DisableShortcut) {
-        [SilenceFillerAppId]::Set($DisableShortcut, $AppId)
-    }
 } catch {
     Write-Warning "App-ID konnte nicht gesetzt werden: $($_.Exception.Message)"
 }
@@ -234,10 +201,6 @@ Write-Host "Installiert nach: $InstallDir"
 Write-Host "Startmenue:       $StartMenuShortcut"
 if (-not $NoAutostart) {
     Write-Host "Autostart:        $StartupShortcut"
-}
-if (-not $NoDesktopShortcuts) {
-    Write-Host "Desktop:          $EnableShortcut"
-    Write-Host "                  $DisableShortcut"
 }
 Write-Host "Einstellungen:    $DataDir"
 Write-Host ""

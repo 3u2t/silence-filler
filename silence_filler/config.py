@@ -43,8 +43,11 @@ def _default_spotify_path() -> str:
 @dataclass
 class Config:
     # Master switch for the automatic behaviour. Toggled from the tray menu or
-    # the desktop shortcuts; persisted so a restart keeps the last state.
+    # the global hotkeys; persisted so a restart keeps the last state.
     enabled: bool = True
+    # Global keyboard shortcuts. An empty string disables that shortcut.
+    hotkey_enable: str = "ctrl+alt+shift+a"
+    hotkey_disable: str = "ctrl+alt+shift+d"
     # How long everything has to be silent before Spotify starts.
     silence_delay_seconds: float = 4.0
     # How long other audio has to play before Spotify is paused again.
@@ -89,6 +92,8 @@ class Config:
     start_playing_on_launch: bool = False
 
     def validate(self) -> None:
+        self.hotkey_enable = str(self.hotkey_enable).strip().lower()
+        self.hotkey_disable = str(self.hotkey_disable).strip().lower()
         self.silence_delay_seconds = max(0.5, float(self.silence_delay_seconds))
         self.pause_delay_seconds = max(0.1, float(self.pause_delay_seconds))
         self.audio_threshold = min(0.5, max(0.0, float(self.audio_threshold)))
@@ -157,6 +162,9 @@ class Config:
                     value = float(value)
                 elif isinstance(default, int):
                     value = int(value)
+                elif isinstance(default, str):
+                    if not isinstance(value, str):
+                        raise TypeError("string expected")
                 elif isinstance(default, list):
                     if not isinstance(value, list):
                         raise TypeError("list expected")

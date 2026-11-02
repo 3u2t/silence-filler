@@ -7,7 +7,7 @@ import sys
 import threading
 from logging.handlers import RotatingFileHandler
 
-from silence_filler import __version__
+from silence_filler import __version__, hotkeys
 from silence_filler.config import LOG_PATH, Config
 from silence_filler.filler import Filler
 
@@ -104,6 +104,10 @@ def _quit_app(filler: Filler) -> None:
         from silence_filler.tray import stop_tray
 
         stop_tray()
+    except Exception:
+        pass
+    try:
+        hotkeys.stop()
     except Exception:
         pass
     filler.stop()
@@ -252,7 +256,14 @@ def main() -> int:
         ).start()
 
     if args.no_tray:
-        filler.run()
+        try:
+            hotkeys.start(filler)
+        except Exception:
+            log.exception("Could not start the global hotkeys")
+        try:
+            filler.run()
+        finally:
+            hotkeys.stop()
         return 0
 
     try:
@@ -263,11 +274,16 @@ def main() -> int:
         return 0
 
     filler.start_in_thread()
+    try:
+        hotkeys.start(filler)
+    except Exception:
+        log.exception("Could not start the global hotkeys")
     show_settings = args.settings or not args.background
     try:
         run_tray(filler, show_settings=show_settings)
     except Exception:
         log.exception("Tray failed; shutting down")
+        hotkeys.stop()
         filler.stop()
         filler.wait(2)
         return 1

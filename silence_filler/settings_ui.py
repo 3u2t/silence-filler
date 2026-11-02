@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 import psutil
 
 from .config import CONFIG_PATH, LOG_PATH, Config
+from .hotkeys import parse_hotkey
 from .shortcuts import is_autostart_enabled, set_autostart
 
 log = logging.getLogger(__name__)
@@ -180,6 +181,7 @@ class SettingsWindow:
         self.notebook.grid(row=1, column=0, sticky="nsew")
 
         self._build_behavior_tab()
+        self._build_hotkeys_tab()
         self._build_exceptions_tab()
         self._build_advanced_tab()
 
@@ -306,6 +308,65 @@ class SettingsWindow:
             self.root.after(1000, self._poll_status)
         except tk.TclError:
             pass
+
+    # ------------------------------------------------------------ hotkeys tab
+
+    def _build_hotkeys_tab(self) -> None:
+        tab = ttk.Frame(self.notebook, padding=(16, 14))
+        self.notebook.add(tab, text="Tastenkürzel")
+        tab.columnconfigure(1, weight=1)
+
+        self.var_hotkey_enable = tk.StringVar(value=self.cfg.hotkey_enable)
+        self.var_hotkey_disable = tk.StringVar(value=self.cfg.hotkey_disable)
+
+        ttk.Label(
+            tab, text="Globale Tastenkürzel", font=("Segoe UI", 10, "bold")
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        ttk.Label(
+            tab,
+            text="Funktionieren systemweit, auch wenn Silence Filler nicht im "
+            "Vordergrund ist.",
+            style="Hint.TLabel",
+            wraplength=520,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 14))
+
+        ttk.Label(tab, text="Autofill aktivieren").grid(
+            row=2, column=0, sticky="w", pady=4
+        )
+        ttk.Entry(tab, textvariable=self.var_hotkey_enable, width=28).grid(
+            row=2, column=1, sticky="w", padx=(10, 0), pady=4
+        )
+
+        ttk.Label(tab, text="Autofill deaktivieren").grid(
+            row=3, column=0, sticky="w", pady=4
+        )
+        ttk.Entry(tab, textvariable=self.var_hotkey_disable, width=28).grid(
+            row=3, column=1, sticky="w", padx=(10, 0), pady=4
+        )
+
+        ttk.Label(
+            tab,
+            text="Format: ctrl+alt+shift+a. Erlaubt sind ctrl, alt, shift und win "
+            "sowie Buchstaben, Ziffern und F1-F24. Leer lassen, um ein Kürzel "
+            "abzuschalten.",
+            style="Hint.TLabel",
+            wraplength=520,
+            justify="left",
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
+
+        info = ttk.LabelFrame(tab, text="Hinweis", padding=(12, 8))
+        info.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(16, 0))
+        ttk.Label(
+            info,
+            text="Windows vergibt globale Tastenkürzel exklusiv. Ist eine "
+            "Kombination schon von einem anderen Programm belegt, erscheint "
+            "beim Speichern eine Warnung. Dann einfach ein anderes Kürzel "
+            "eintragen.",
+            style="Hint.TLabel",
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w")
 
     # ---------------------------------------------------------- exceptions tab
 
@@ -604,6 +665,20 @@ class SettingsWindow:
         new.pause_on_microphone = bool(self.var_mic.get())
         new.ignore_system_sounds = bool(self.var_system_sounds.get())
         new.exception_processes = self._tree_values(self.tree_exceptions)
+        new.hotkey_enable = self.var_hotkey_enable.get().strip().lower()
+        new.hotkey_disable = self.var_hotkey_disable.get().strip().lower()
+        for label, value in (
+            ("Aktivieren", new.hotkey_enable),
+            ("Deaktivieren", new.hotkey_disable),
+        ):
+            try:
+                parse_hotkey(value)
+            except ValueError as exc:
+                raise ValueError(f"Tastenkürzel {label}: {exc}")
+        if new.hotkey_enable and new.hotkey_enable == new.hotkey_disable:
+            raise ValueError(
+                "Aktivieren und Deaktivieren dürfen nicht dasselbe Kürzel sein."
+            )
         new.validate()
         return new
 
@@ -638,6 +713,22 @@ class SettingsWindow:
             )
 
         self.filler.apply_settings()
+
+        try:
+            from .hotkeys import reload as reload_hotkeys
+
+            hotkey_errors = reload_hotkeys(self.filler)
+        except Exception:
+            log.exception("Could not reload the global hotkeys")
+            hotkey_errors = []
+
+        if hotkey_errors:
+            messagebox.showwarning(
+                "Tastenkürzel",
+                "Folgende Kürzel konnten nicht registriert werden:\n\n"
+                + "\n".join(hotkey_errors),
+                parent=self.root,
+            )
         self._close()
 
     def _reset_defaults(self) -> None:
@@ -652,6 +743,8 @@ class SettingsWindow:
         self.var_start_playing.set(defaults.start_playing_on_launch)
         self.var_mic.set(defaults.pause_on_microphone)
         self.var_system_sounds.set(defaults.ignore_system_sounds)
+        self.var_hotkey_enable.set(defaults.hotkey_enable)
+        self.var_hotkey_disable.set(defaults.hotkey_disable)
 
         self.tree_exceptions.delete(*self.tree_exceptions.get_children())
         for name in defaults.exception_processes:
