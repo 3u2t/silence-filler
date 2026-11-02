@@ -14,6 +14,8 @@ from silence_filler.filler import Filler
 APP_ID = "3u2t.SilenceFiller"
 SHOW_SETTINGS_EVENT = "Local\\SilenceFillerShowSettings"
 QUIT_EVENT = "Local\\SilenceFillerQuit"
+ENABLE_EVENT = "Local\\SilenceFillerEnable"
+DISABLE_EVENT = "Local\\SilenceFillerDisable"
 EVENT_MODIFY_STATE = 0x0002
 
 
@@ -107,8 +109,10 @@ def _quit_app(filler: Filler) -> None:
     filler.stop()
 
 
-def _watch_events(filler: Filler, show_event, quit_event) -> None:
-    """Listen for a second launch: show settings or quit this instance."""
+def _watch_events(
+    filler: Filler, show_event, quit_event, enable_event, disable_event
+) -> None:
+    """Listen for a second launch: show settings, toggle autofill or quit."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.WaitForMultipleObjects.restype = ctypes.c_uint
     kernel32.WaitForMultipleObjects.argtypes = [
@@ -117,9 +121,9 @@ def _watch_events(filler: Filler, show_event, quit_event) -> None:
         ctypes.c_bool,
         ctypes.c_uint,
     ]
-    handles = (ctypes.c_void_p * 2)(show_event, quit_event)
+    handles = (ctypes.c_void_p * 4)(show_event, quit_event, enable_event, disable_event)
     while not filler._stop.is_set():
-        result = kernel32.WaitForMultipleObjects(2, handles, False, 500)
+        result = kernel32.WaitForMultipleObjects(4, handles, False, 500)
         if result == 0:
             try:
                 from silence_filler.settings_ui import open_settings
@@ -132,6 +136,10 @@ def _watch_events(filler: Filler, show_event, quit_event) -> None:
         elif result == 1:
             _quit_app(filler)
             return
+        elif result == 2:
+            filler.set_enabled(True)
+        elif result == 3:
+            filler.set_enabled(False)
 
 
 def main() -> int:
@@ -152,6 +160,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--quit", action="store_true", help="ask a running instance to quit"
+    )
+    toggle = parser.add_mutually_exclusive_group()
+    toggle.add_argument(
+        "--enable", action="store_true", help="turn autofill on in the running instance"
+    )
+    toggle.add_argument(
+        "--disable", action="store_true", help="turn autofill off in the running instance"
     )
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
@@ -176,6 +191,20 @@ def main() -> int:
                 log.info("No running instance answered the quit request")
             return 0
 
+        if args.enable:
+            if _signal_event(ENABLE_EVENT):
+                log.info("Asked the running instance to enable autofill")
+            else:
+                log.info("No running instance answered the enable request")
+            return 0
+
+        if args.disable:
+            if _signal_event(DISABLE_EVENT):
+                log.info("Asked the running instance to disable autofill")
+            else:
+                log.info("No running instance answered the disable request")
+            return 0
+
         if args.background:
             log.info("Another instance is already running")
             return 0
@@ -194,14 +223,30 @@ def main() -> int:
         return 0
 
     cfg = Config.load()
+
+    if args.enable or args.disable:
+        cfg.enabled = bool(args.enable)
+        try:
+            cfg.save()
+        except Exception:
+            log.exception("Could not save the autofill state")
+        if args.disable:
+            log.info("Autofill disabled; no running instance")
+            return 0
+        # Nothing is running yet: start quietly in the tray, already enabled.
+        args.background = True
+        args.settings = False
+
     filler = Filler(cfg, log)
 
     show_event = _create_event(SHOW_SETTINGS_EVENT)
     quit_event = _create_event(QUIT_EVENT)
-    if show_event and quit_event:
+    enable_event = _create_event(ENABLE_EVENT)
+    disable_event = _create_event(DISABLE_EVENT)
+    if show_event and quit_event and enable_event and disable_event:
         threading.Thread(
             target=_watch_events,
-            args=(filler, show_event, quit_event),
+            args=(filler, show_event, quit_event, enable_event, disable_event),
             name="instance-events",
             daemon=True,
         ).start()

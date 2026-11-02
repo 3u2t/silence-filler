@@ -42,6 +42,9 @@ def _default_spotify_path() -> str:
 
 @dataclass
 class Config:
+    # Master switch for the automatic behaviour. Toggled from the tray menu or
+    # the desktop shortcuts; persisted so a restart keeps the last state.
+    enabled: bool = True
     # How long everything has to be silent before Spotify starts.
     silence_delay_seconds: float = 4.0
     # How long other audio has to play before Spotify is paused again.

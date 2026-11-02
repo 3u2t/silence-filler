@@ -13,3 +13,7 @@ if __name__ == "__main__":
     target = ROOT / "assets" / "silence-filler.ico"
     save_icon(target)
     print(f"Wrote {target}")
+
+    disabled = ROOT / "assets" / "silence-filler-off.ico"
+    save_icon(disabled, enabled=False)
+    print(f"Wrote {disabled}")

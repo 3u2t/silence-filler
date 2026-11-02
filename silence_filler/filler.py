@@ -17,7 +17,7 @@ class Filler:
         self.mic = MicrophoneMonitor(cfg, log)
         self.spotify = SpotifyController(cfg, log)
 
-        self.enabled = True
+        self.enabled = bool(cfg.enabled)
         self.status = "Startet …"
 
         self._stop = threading.Event()
@@ -67,6 +67,11 @@ class Filler:
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled
+        try:
+            self.cfg.enabled = enabled
+            self.cfg.save()
+        except Exception:
+            self.log.exception("Could not save the autofill state")
         self.log.info("Autofill %s", "enabled" if enabled else "disabled")
         if not enabled and self._auto_active:
             self._pause_requested = True
@@ -75,6 +80,8 @@ class Filler:
             self._silent_since = None
             self._handled_silence = False
             self._notify("Autofill aktiv", 3)
+        else:
+            self._notify("Autofill deaktiviert", 3)
 
     def reload_config(self) -> None:
         try:

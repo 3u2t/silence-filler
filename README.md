@@ -16,6 +16,7 @@ The settings window is in German, since that's the language I use it in. The cod
 - While the microphone is in use (Discord, Teams, Zoom, etc.), Spotify stays paused even when nobody is talking.
 - Starts Spotify if it isn't running.
 - Lives in the system tray and has a settings window, so there's no config file to edit by hand.
+- Adds desktop shortcuts to turn autofill on and off without opening the tray menu.
 
 No Spotify account, API key, or Premium subscription is involved. Playback is controlled through the same Windows media API (SMTC) that the play/pause keys on your keyboard use.
 
@@ -34,7 +35,7 @@ The repo includes a small PyInstaller build and a per-user installer. The instal
 powershell -ExecutionPolicy Bypass -File .\packaging\install.ps1
 ```
 
-`build.ps1` creates `dist\SilenceFiller.exe` and installs PyInstaller into `.venv` if it isn't there yet. The installer copies the exe to `%LOCALAPPDATA%\Programs\Silence Filler`, adds a Start Menu entry, registers the app under Settings > Apps, and creates an autostart shortcut. On the first install it also picks up your existing `config.json`.
+`build.ps1` creates `dist\SilenceFiller.exe` and installs PyInstaller into `.venv` if it isn't there yet. The installer copies the exe to `%LOCALAPPDATA%\Programs\Silence Filler`, adds a Start Menu entry, registers the app under Settings > Apps, and creates an autostart shortcut. It also puts two shortcuts on the desktop, "Silence Filler aktivieren" and "Silence Filler deaktivieren", which switch autofill on and off. On the first install it picks up your existing `config.json`.
 
 After that, search for "Silence Filler" in the Start Menu. Launching it opens the settings window; autostart starts it quietly in the tray. Uninstall it from Settings > Apps > Installed apps, or run `uninstall.ps1` from the install folder.
 
@@ -77,6 +78,10 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 
 Double-clicking the tray icon also opens the settings window.
 
+## Enable and disable
+
+"Autofill on/off" in the tray menu is the master switch. The installer also creates two desktop shortcuts, "Silence Filler aktivieren" and "Silence Filler deaktivieren", which flip the same switch. They work whether the app is already running or not: deactivating stops Spotify from being started or paused automatically, and activating turns that behaviour back on. The state is saved in `config.json`, so it survives a restart.
+
 ## Settings
 
 Changes apply as soon as you hit Save. No restart needed.
@@ -109,6 +114,7 @@ Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed 
 
 | Key | Default | Meaning |
 |---|---|---|
+| `enabled` | `true` | Master switch for the automatic behaviour. |
 | `silence_delay_seconds` | `4.0` | Seconds of silence before Spotify starts. |
 | `pause_delay_seconds` | `0.8` | Seconds of other audio before Spotify pauses. |
 | `audio_threshold` | `0.0015` | Peak level (0-1) that counts as "playing audio". |
@@ -169,7 +175,7 @@ A few details that matter in practice:
 
 ## Uninstall
 
-If you installed the app: open Settings > Apps > Installed apps, find "Silence Filler", and choose Uninstall. The uninstaller removes the Start Menu entry, autostart, and the program files. Your settings in `%APPDATA%\Silence Filler` are kept unless you remove them yourself.
+If you installed the app: open Settings > Apps > Installed apps, find "Silence Filler", and choose Uninstall. The uninstaller removes the Start Menu entry, the desktop shortcuts, autostart, and the program files. Your settings in `%APPDATA%\Silence Filler` are kept unless you remove them yourself.
 
 If you run from source:
 

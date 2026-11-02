@@ -13,6 +13,9 @@ $InstalledExe = Join-Path $InstallDir "SilenceFiller.exe"
 $DataDir = Join-Path $env:APPDATA $AppName
 $StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$AppName.lnk"
 $StartupShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\$AppName.lnk"
+$DesktopDir = [Environment]::GetFolderPath("Desktop")
+$EnableShortcut = Join-Path $DesktopDir "$AppName aktivieren.lnk"
+$DisableShortcut = Join-Path $DesktopDir "$AppName deaktivieren.lnk"
 
 if (-not (Test-Path $Marker)) {
     throw "Dieser Ordner ist keine Silence-Filler-Installation: $InstallDir"
@@ -33,6 +36,8 @@ Get-Process -Name "SilenceFiller" -ErrorAction SilentlyContinue | Stop-Process -
 
 Remove-Item -Path $StartMenuShortcut -Force -ErrorAction SilentlyContinue
 Remove-Item -Path $StartupShortcut -Force -ErrorAction SilentlyContinue
+Remove-Item -Path $EnableShortcut -Force -ErrorAction SilentlyContinue
+Remove-Item -Path $DisableShortcut -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SilenceFiller" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\SilenceFiller.exe" -Recurse -Force -ErrorAction SilentlyContinue
 

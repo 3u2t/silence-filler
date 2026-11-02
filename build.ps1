@@ -19,6 +19,9 @@ Write-Host "Icon wird erzeugt ..."
 
 Write-Host "SilenceFiller.exe wird gebaut ..."
 & $python -m PyInstaller --noconfirm --clean "packaging\SilenceFiller.spec"
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller ist fehlgeschlagen (Exitcode $LASTEXITCODE)."
+}
 
 $exe = Join-Path $root "dist\SilenceFiller.exe"
 if (-not (Test-Path $exe)) {
