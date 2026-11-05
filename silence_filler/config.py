@@ -157,7 +157,10 @@ class Config:
             default = getattr(defaults, f.name)
             try:
                 if isinstance(default, bool):
-                    value = bool(value)
+                    if isinstance(value, str):
+                        value = value.strip().lower() in {"1", "true", "yes", "on"}
+                    else:
+                        value = bool(value)
                 elif isinstance(default, float):
                     value = float(value)
                 elif isinstance(default, int):
@@ -177,9 +180,13 @@ class Config:
     def save(self) -> None:
         data = {f.name: getattr(self, f.name) for f in fields(Config)}
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(
+        # Write to a temporary file first so a crash cannot leave a truncated
+        # config.json behind.
+        temp_path = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+        temp_path.write_text(
             json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        os.replace(temp_path, CONFIG_PATH)
 
     def reload(self) -> None:
         """Reload config.json in place so every component sees the new values."""

@@ -67,7 +67,9 @@ def create_shortcut(
     target, fixed_args, workdir = _launch_target()
     all_args = " ".join(part for part in (fixed_args, arguments) if part)
 
-    shell = comtypes.client.CreateObject("WScript.Shell")
+    # dynamic=True is required here: without it comtypes only returns a raw
+    # IDispatch pointer, which has properties but no Save() method.
+    shell = comtypes.client.CreateObject("WScript.Shell", dynamic=True)
     shortcut = shell.CreateShortcut(str(path))
     shortcut.TargetPath = target
     shortcut.Arguments = all_args
@@ -76,6 +78,8 @@ def create_shortcut(
     shortcut.Description = description or APP_NAME
     shortcut.IconLocation = _icon_location()
     shortcut.Save()
+    if not path.is_file():
+        raise RuntimeError("Windows hat die Verknüpfung nicht angelegt.")
     _notify_shell()
 
 

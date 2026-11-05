@@ -667,15 +667,19 @@ class SettingsWindow:
         new.exception_processes = self._tree_values(self.tree_exceptions)
         new.hotkey_enable = self.var_hotkey_enable.get().strip().lower()
         new.hotkey_disable = self.var_hotkey_disable.get().strip().lower()
+        parsed_hotkeys = {}
         for label, value in (
             ("Aktivieren", new.hotkey_enable),
             ("Deaktivieren", new.hotkey_disable),
         ):
             try:
-                parse_hotkey(value)
+                parsed_hotkeys[label] = parse_hotkey(value)
             except ValueError as exc:
                 raise ValueError(f"Tastenkürzel {label}: {exc}")
-        if new.hotkey_enable and new.hotkey_enable == new.hotkey_disable:
+        if (
+            parsed_hotkeys["Aktivieren"] is not None
+            and parsed_hotkeys["Aktivieren"] == parsed_hotkeys["Deaktivieren"]
+        ):
             raise ValueError(
                 "Aktivieren und Deaktivieren dürfen nicht dasselbe Kürzel sein."
             )
@@ -703,14 +707,20 @@ class SettingsWindow:
             return
 
         try:
-            set_autostart(bool(self.var_autostart.get()))
-        except Exception as exc:
-            log.exception("Could not update autostart")
-            messagebox.showwarning(
-                "Autostart",
-                f"Der Autostart konnte nicht geändert werden:\n{exc}",
-                parent=self.root,
-            )
+            current_autostart = is_autostart_enabled()
+        except Exception:
+            current_autostart = False
+        wanted_autostart = bool(self.var_autostart.get())
+        if wanted_autostart != current_autostart:
+            try:
+                set_autostart(wanted_autostart)
+            except Exception as exc:
+                log.exception("Could not update autostart")
+                messagebox.showwarning(
+                    "Autostart",
+                    f"Der Autostart konnte nicht geändert werden:\n{exc}",
+                    parent=self.root,
+                )
 
         self.filler.apply_settings()
 
@@ -780,9 +790,9 @@ class SettingsWindow:
         self.root.geometry(f"{width}x{height}+{x}+{y}")
 
     def _flash(self) -> None:
+        # Do not toggle -topmost here. On Windows that can make the window
+        # minimize itself a few seconds later when another app has focus.
         self.root.lift()
-        self.root.attributes("-topmost", True)
-        self.root.after(300, lambda: self.root.attributes("-topmost", False))
         self.root.focus_force()
 
 
