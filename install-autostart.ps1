@@ -17,7 +17,7 @@ $shortcut.TargetPath = $pythonw
 $shortcut.Arguments = "`"$app`" --background"
 $shortcut.WorkingDirectory = $root
 $shortcut.WindowStyle = 7
-$shortcut.Description = "Spotify bei Stille automatisch starten"
+$shortcut.Description = "Musik bei Stille automatisch starten"
 $shortcut.Save()
 
 Write-Host "Autostart eingerichtet: $shortcutPath"

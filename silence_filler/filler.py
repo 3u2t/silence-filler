@@ -120,22 +120,22 @@ class Filler:
             self.log.warning("Background loop is not running")
 
     async def _manual_play(self) -> None:
-        self._notify("Starte Spotify …", 10)
+        self._notify("Starte Musik …", 10)
         ok = await self.spotify.play()
         if ok:
             self._auto_active = True
             self._last_play_ts = time.monotonic()
             self._spotify_status = PLAYING
             self._handled_silence = True
-            self._notify("Spotify läuft", 3)
+            self._notify("Musik läuft", 3)
         else:
-            self._notify("Spotify startet nicht", 10)
+            self._notify("Musik startet nicht", 10)
 
     async def _manual_pause(self) -> None:
         ok = await self.spotify.pause()
         self._auto_active = False
         self._handled_silence = True
-        self._notify("Spotify pausiert" if ok else "Pause fehlgeschlagen", 4)
+        self._notify("Musik pausiert" if ok else "Pause fehlgeschlagen", 4)
 
     def _notify(self, text: str, seconds: float = 6.0) -> None:
         self._notice = text
@@ -233,11 +233,11 @@ class Filler:
                 if await self.spotify.pause():
                     self._auto_active = False
                     self._spotify_status = None
-                    self.log.info("Paused Spotify (%s)", reason)
-                    self._notify(f"Spotify pausiert – {reason}", 4)
+                    self.log.info("Paused music client (%s)", reason)
+                    self._notify(f"Musik pausiert – {reason}", 4)
                 else:
                     self._next_pause_attempt = now + 3.0
-                    self.log.warning("Could not pause Spotify (%s)", reason)
+                    self.log.warning("Could not pause music client (%s)", reason)
 
         # ---------------------------------------------------------- resume path
         if (
@@ -250,18 +250,18 @@ class Filler:
         ):
             self._handled_silence = True
             silence_for = now - self._silent_since
-            self._notify("Stille erkannt – starte Spotify …", 10)
-            self.log.info("Silence for %.1fs, starting Spotify", silence_for)
+            self._notify("Stille erkannt – starte Musik …", 10)
+            self.log.info("Silence for %.1fs, starting music client", silence_for)
             if await self.spotify.play():
                 self._auto_active = True
                 self._last_play_ts = time.monotonic()
                 self._spotify_status = PLAYING
-                self.log.info("Spotify is playing")
-                self._notify("Spotify läuft", 3)
+                self.log.info("Music client is playing")
+                self._notify("Musik läuft", 3)
             else:
                 self._spotify_status = None
-                self.log.warning("Spotify could not be started")
-                self._notify("Spotify startet nicht (siehe Log)", 10)
+                self.log.warning("Music client could not be started")
+                self._notify("Musik startet nicht (siehe Log)", 10)
 
         # ------------------------------------------------------ keep state sane
         if now >= self._next_sync_check:
@@ -274,12 +274,12 @@ class Filler:
                 and now - self._last_play_ts > 2.5
             ):
                 self._auto_active = False
-                self.log.info("Spotify stopped playing on its own (manual pause/close)")
+                self.log.info("Music client stopped playing on its own (manual pause/close)")
             elif status == PLAYING and not self._auto_active and not blocking:
-                # The user started Spotify manually during a quiet phase: manage
+                # The user started music manually during a quiet phase: manage
                 # it from now on so it pauses again when other audio starts.
                 self._auto_active = True
-                self.log.info("Adopted manually started Spotify playback")
+                self.log.info("Adopted manually started music playback")
 
         self._update_status(sample, mic_active, mic_apps, now)
         self._prev_active = sample.active
@@ -290,7 +290,7 @@ class Filler:
             self.status = self._notice
             return
         if self._auto_active or self._spotify_status == PLAYING:
-            self.status = "Spotify läuft"
+            self.status = "Musik läuft"
         elif mic_active:
             self.status = f"Mikrofon: {', '.join(mic_apps[:2])}"
         elif sample.active:

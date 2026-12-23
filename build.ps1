@@ -8,7 +8,7 @@ if (-not (Test-Path $python)) {
     throw "Die virtuelle Python-Umgebung fehlt. Bitte zuerst setup.bat ausfuehren."
 }
 
-& $python -c "import PyInstaller" 2>$null
+& $python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('PyInstaller') else 1)"
 if ($LASTEXITCODE -ne 0) {
     Write-Host "PyInstaller wird installiert ..."
     & $python -m pip install pyinstaller

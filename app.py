@@ -148,7 +148,7 @@ def _watch_events(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Start Spotify automatically when no other audio is playing."
+        description="Start music automatically when no other audio is playing."
     )
     parser.add_argument(
         "--no-tray", action="store_true", help="run in the console without a tray icon"

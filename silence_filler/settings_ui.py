@@ -13,12 +13,26 @@ import psutil
 
 from .config import CONFIG_PATH, LOG_PATH, Config
 from .hotkeys import parse_hotkey
+from .players import (
+    ALWAYS_EXEMPT_PROCESSES,
+    AUTO,
+    CLIENTS,
+    client_for_path,
+    find_installed_path,
+    normalize_client,
+)
 from .shortcuts import is_autostart_enabled, set_autostart
 
 log = logging.getLogger(__name__)
 
 WINDOW_TITLE = "Silence Filler – Einstellungen"
 WM_CLOSE = 0x0010
+PLAYER_LABELS = {
+    AUTO: "Automatisch (Spotify oder Rustify)",
+    "spotify": "Spotify",
+    "rustify": "Rustify",
+}
+PLAYER_VALUES = {label: value for value, label in PLAYER_LABELS.items()}
 
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
@@ -59,12 +73,13 @@ def _parse_number(text: str) -> float:
 
 def _running_process_names(taken: set[str]) -> list[str]:
     names: set[str] = set()
+    reserved = set(ALWAYS_EXEMPT_PROCESSES)
     for proc in psutil.process_iter(["name"]):
         try:
             name = (proc.info.get("name") or "").strip().lower()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-        if name and name not in taken:
+        if name and name not in taken and name not in reserved:
             names.add(name)
     return sorted(names)
 
@@ -210,7 +225,7 @@ class SettingsWindow:
         )
 
         row = 0
-        ttk.Label(tab, text="Spotify starten nach").grid(
+        ttk.Label(tab, text="Musik starten nach").grid(
             row=row, column=0, sticky="w", pady=(0, 2)
         )
         box = ttk.Frame(tab)
@@ -220,12 +235,12 @@ class SettingsWindow:
 
         ttk.Label(
             tab,
-            text="So lange muss es still sein, bevor Spotify weiterläuft.",
+            text="So lange muss es still sein, bevor die Musik weiterläuft.",
             style="Hint.TLabel",
         ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
 
         row += 2
-        ttk.Label(tab, text="Spotify pausieren nach").grid(
+        ttk.Label(tab, text="Musik pausieren nach").grid(
             row=row, column=0, sticky="w", pady=(0, 2)
         )
         box = ttk.Frame(tab)
@@ -235,7 +250,7 @@ class SettingsWindow:
 
         ttk.Label(
             tab,
-            text="Kurz genug, damit Spotify nicht in ein Video hineinläuft.",
+            text="Kurz genug, damit die Musik nicht in ein Video hineinläuft.",
             style="Hint.TLabel",
         ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 16))
 
@@ -250,7 +265,7 @@ class SettingsWindow:
 
         self.chk_launch = ttk.Checkbutton(
             tab,
-            text="Spotify starten, wenn es geschlossen ist",
+            text="Musik starten, wenn der Client geschlossen ist",
             variable=self.var_launch,
             command=self._sync_minimized,
         )
@@ -258,7 +273,7 @@ class SettingsWindow:
 
         self.chk_minimized = ttk.Checkbutton(
             tab,
-            text="Spotify dabei minimiert öffnen",
+            text="Musik-Client dabei minimiert öffnen",
             variable=self.var_minimized,
         )
         self.chk_minimized.grid(
@@ -374,15 +389,16 @@ class SettingsWindow:
         tab = ttk.Frame(self.notebook, padding=(16, 14))
         self.notebook.add(tab, text="Ausnahmen")
 
+        always_exempt = set(ALWAYS_EXEMPT_PROCESSES)
         exceptions = [
-            p for p in self.cfg.exception_processes if p.lower() != "spotify.exe"
+            p for p in self.cfg.exception_processes if p.lower() not in always_exempt
         ]
         self.tree_exceptions = self._process_list(
             tab,
-            "Diese Apps pausieren Spotify nicht",
-            "Spotify läuft weiter, auch wenn diese Apps Ton machen oder das "
-            "Mikrofon benutzen – zum Beispiel discord.exe. Spotify selbst ist "
-            "immer ausgenommen.",
+            "Diese Apps pausieren die Musik nicht",
+            "Die Musik läuft weiter, auch wenn diese Apps Ton machen oder das "
+            "Mikrofon benutzen – zum Beispiel discord.exe. Spotify und Rustify "
+            "selbst sind immer ausgenommen.",
             exceptions,
             height=8,
         )
@@ -400,10 +416,10 @@ class SettingsWindow:
         ttk.Label(
             info,
             text="Die Ausnahmen gelten für beides: Ton und Mikrofon. "
-            "Trägt man Discord ein, läuft Spotify also auch im Discord-Call "
-            "weiter. Andere Apps wie ChatGPT pausieren Spotify weiterhin, "
+            "Trägt man Discord ein, läuft die Musik also auch im Discord-Call "
+            "weiter. Andere Apps wie ChatGPT pausieren die Musik weiterhin, "
             "sobald sie das Mikrofon benutzen. Kurze Windows-Systemtöne "
-            "pausieren Spotify ebenfalls nicht.",
+            "pausieren die Musik ebenfalls nicht.",
             style="Hint.TLabel",
             wraplength=520,
             justify="left",
@@ -468,6 +484,9 @@ class SettingsWindow:
         self.var_poll = tk.StringVar(
             value=_format_number(self.cfg.poll_interval_seconds, 2)
         )
+        self.var_player = tk.StringVar(
+            value=PLAYER_LABELS[normalize_client(self.cfg.player)]
+        )
         self.var_spotify_path = tk.StringVar(value=self.cfg.spotify_path)
 
         row = 0
@@ -496,7 +515,27 @@ class SettingsWindow:
         ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
 
         row += 2
-        ttk.Label(tab, text="Spotify-Programm").grid(
+        ttk.Label(tab, text="Musik-Client").grid(
+            row=row, column=0, sticky="w", pady=(0, 2)
+        )
+        self.cmb_player = ttk.Combobox(
+            tab,
+            textvariable=self.var_player,
+            values=list(PLAYER_LABELS.values()),
+            state="readonly",
+            width=38,
+        )
+        self.cmb_player.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=(0, 2))
+        self.cmb_player.bind("<<ComboboxSelected>>", self._on_player_changed)
+        ttk.Label(
+            tab,
+            text="Automatisch nimmt den laufenden Client und findet sonst die "
+            "übliche Installation.",
+            style="Hint.TLabel",
+        ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
+
+        row += 2
+        ttk.Label(tab, text="Musik-Programm").grid(
             row=row, column=0, columnspan=2, sticky="w"
         )
         path_box = ttk.Frame(tab)
@@ -512,7 +551,8 @@ class SettingsWindow:
         )
         ttk.Label(
             tab,
-            text="Nur nötig, wenn Spotify woanders installiert ist.",
+            text="Pfad zu Spotify.exe oder Rustify.exe. Fehlt die Datei, wird "
+            "die übliche Installation gesucht.",
             style="Hint.TLabel",
         ).grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(4, 16))
 
@@ -523,10 +563,10 @@ class SettingsWindow:
         quick = ttk.LabelFrame(tab, text="Schnellzugriff", padding=(12, 8))
         quick.grid(row=row, column=0, columnspan=2, sticky="ew")
         ttk.Button(
-            quick, text="Spotify starten", command=lambda: self._call_filler("manual_play")
+            quick, text="Musik starten", command=lambda: self._call_filler("manual_play")
         ).pack(side="left")
         ttk.Button(
-            quick, text="Spotify pausieren", command=lambda: self._call_filler("manual_pause")
+            quick, text="Musik pausieren", command=lambda: self._call_filler("manual_pause")
         ).pack(side="left", padx=(6, 0))
         ttk.Button(quick, text="Log öffnen", command=self._open_log).pack(
             side="left", padx=(6, 0)
@@ -601,14 +641,26 @@ class SettingsWindow:
         for item in tree.selection():
             tree.delete(item)
 
+    def _on_player_changed(self, _event=None) -> None:
+        client = PLAYER_VALUES.get(self.var_player.get(), AUTO)
+        if client not in CLIENTS:
+            return
+        current = self.var_spotify_path.get().strip()
+        if client_for_path(current) != client:
+            detected = find_installed_path(client)
+            self.var_spotify_path.set(str(detected) if detected is not None else "")
+
     def _browse_spotify(self) -> None:
         path = filedialog.askopenfilename(
             parent=self.root,
-            title="Spotify.exe auswählen",
+            title="Spotify.exe oder Rustify.exe auswählen",
             filetypes=[("Programm", "*.exe"), ("Alle Dateien", "*.*")],
         )
         if path:
             self.var_spotify_path.set(path)
+            client = client_for_path(path)
+            if client in CLIENTS:
+                self.var_player.set(PLAYER_LABELS[client])
 
     def _open_config(self) -> None:
         try:
@@ -658,6 +710,7 @@ class SettingsWindow:
         new.poll_interval_seconds = self._read_number(
             self.var_poll, "Abtastrate", 0.1, 2.0, 2
         )
+        new.player = PLAYER_VALUES.get(self.var_player.get(), AUTO)
         new.spotify_path = self.var_spotify_path.get().strip()
         new.launch_spotify_if_closed = bool(self.var_launch.get())
         new.start_minimized = bool(self.var_minimized.get())
@@ -747,6 +800,7 @@ class SettingsWindow:
         self.var_pause.set(_format_number(defaults.pause_delay_seconds, 1))
         self.var_threshold.set(_format_number(defaults.audio_threshold, 4))
         self.var_poll.set(_format_number(defaults.poll_interval_seconds, 2))
+        self.var_player.set(PLAYER_LABELS[normalize_client(defaults.player)])
         self.var_spotify_path.set(defaults.spotify_path)
         self.var_launch.set(defaults.launch_spotify_if_closed)
         self.var_minimized.set(defaults.start_minimized)
@@ -757,8 +811,9 @@ class SettingsWindow:
         self.var_hotkey_disable.set(defaults.hotkey_disable)
 
         self.tree_exceptions.delete(*self.tree_exceptions.get_children())
+        always_exempt = set(ALWAYS_EXEMPT_PROCESSES)
         for name in defaults.exception_processes:
-            if name.lower() != "spotify.exe":
+            if name.lower() not in always_exempt:
                 self.tree_exceptions.insert("", "end", values=(name,))
 
         self._sync_minimized()

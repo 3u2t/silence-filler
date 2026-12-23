@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $AppName = "Silence Filler"
 $AppId = "3u2t.SilenceFiller"
-$Version = "1.3.1"
+$Version = "1.4.0"
 
 $Root = Split-Path -Parent $PSScriptRoot
 $SourceExe = Join-Path $Root "dist\SilenceFiller.exe"
@@ -61,7 +61,7 @@ $shortcut.TargetPath = $InstalledExe
 $shortcut.Arguments = "--settings"
 $shortcut.WorkingDirectory = $InstallDir
 $shortcut.WindowStyle = 1
-$shortcut.Description = "Spotify bei Stille automatisch starten"
+$shortcut.Description = "Musik bei Stille automatisch starten"
 $shortcut.IconLocation = "$InstalledExe,0"
 $shortcut.Save()
 

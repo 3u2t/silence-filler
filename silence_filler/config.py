@@ -7,6 +7,13 @@ import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from .players import (
+    ALWAYS_EXEMPT_PROCESSES,
+    default_player_path,
+    normalize_client,
+    resolve_launch_path,
+)
+
 
 def _data_dir() -> Path:
     """Where config and log live.
@@ -33,13 +40,6 @@ LOG_PATH = APP_DIR / "silence-filler.log"
 log = logging.getLogger(__name__)
 
 
-def _default_spotify_path() -> str:
-    appdata = os.environ.get("APPDATA")
-    if not appdata:
-        return ""
-    return str(Path(appdata) / "Spotify" / "Spotify.exe")
-
-
 @dataclass
 class Config:
     # Master switch for the automatic behaviour. Toggled from the tray menu or
@@ -48,9 +48,11 @@ class Config:
     # Global keyboard shortcuts. An empty string disables that shortcut.
     hotkey_enable: str = "ctrl+alt+shift+a"
     hotkey_disable: str = "ctrl+alt+shift+d"
-    # How long everything has to be silent before Spotify starts.
+    # Which music client to control: "auto", "spotify" or "rustify".
+    player: str = "auto"
+    # How long everything has to be silent before music starts.
     silence_delay_seconds: float = 4.0
-    # How long other audio has to play before Spotify is paused again.
+    # How long other audio has to play before music is paused again.
     pause_delay_seconds: float = 0.8
     # Per-session peak level (0..1) that counts as "audio is playing".
     audio_threshold: float = 0.0015
@@ -58,13 +60,14 @@ class Config:
     poll_interval_seconds: float = 0.25
 
     # Apps that are exempt: their sound and their microphone use never pause
-    # Spotify. Add e.g. discord.exe here to keep music running during a call.
-    # spotify.exe  -> our own playback must not block itself
+    # music. Add e.g. discord.exe here to keep music running during a call.
+    # spotify.exe, rustify.exe -> our own playback must not block itself
     # windhawk.exe -> a Windhawk mod mirrors the system audio peak
     # voicemod.exe, ... -> tools that keep the microphone open all the time
     exception_processes: list[str] = field(
         default_factory=lambda: [
             "spotify.exe",
+            "rustify.exe",
             "windhawk.exe",
             "discord.exe",
             "discordptb.exe",
@@ -75,37 +78,45 @@ class Config:
         ]
     )
 
-    # Start the Spotify desktop app if it is not running at all.
+    # Start the music client if it is not running at all.
     launch_spotify_if_closed: bool = True
-    spotify_path: str = field(default_factory=_default_spotify_path)
+    # Path to Spotify.exe or Rustify.exe. Kept under the old key so existing
+    # config files keep working.
+    spotify_path: str = field(default_factory=default_player_path)
     start_minimized: bool = True
 
-    # Do not start Spotify while the microphone is being captured (Discord call,
+    # Do not start music while the microphone is being captured (Discord call,
     # Teams/Zoom meeting, ...). Uses active WASAPI capture sessions.
     pause_on_microphone: bool = True
 
     # Windows error/notification sounds are played by the special "System
-    # Sounds" session (PID 0). They are short and should never pause Spotify.
+    # Sounds" session (PID 0). They are short and should never pause music.
     ignore_system_sounds: bool = True
 
-    # Also start Spotify on launch when the PC is already silent.
+    # Also start music on launch when the PC is already silent.
     start_playing_on_launch: bool = False
 
     def validate(self) -> None:
+        self.player = normalize_client(self.player)
         self.hotkey_enable = str(self.hotkey_enable).strip().lower()
         self.hotkey_disable = str(self.hotkey_disable).strip().lower()
         self.silence_delay_seconds = max(0.5, float(self.silence_delay_seconds))
         self.pause_delay_seconds = max(0.1, float(self.pause_delay_seconds))
         self.audio_threshold = min(0.5, max(0.0, float(self.audio_threshold)))
         self.poll_interval_seconds = min(2.0, max(0.1, float(self.poll_interval_seconds)))
+        self.spotify_path = str(self.spotify_path or "").strip()
 
         cleaned: list[str] = []
         for name in self.exception_processes:
             name = str(name).strip().lower()
             if name and name not in cleaned:
                 cleaned.append(name)
-        if "spotify.exe" not in cleaned:
-            cleaned.insert(0, "spotify.exe")
+        # The clients we control must never count as competing audio. Insert
+        # them first in a stable order, including for older config files.
+        for name in reversed(ALWAYS_EXEMPT_PROCESSES):
+            if name in cleaned:
+                cleaned.remove(name)
+            cleaned.insert(0, name)
         self.exception_processes = cleaned
 
     @classmethod
@@ -126,7 +137,29 @@ class Config:
             except Exception as exc:
                 log.warning("Could not write default config: %s", exc)
         cfg.validate()
+        cls._repair_player_path(cfg)
         return cfg
+
+    @staticmethod
+    def _repair_player_path(cfg: "Config") -> None:
+        """Replace a missing Spotify path with the detected client.
+
+        Existing installs point at Spotify.exe. After switching to Rustify that
+        path is gone, so the config is updated to the Rustify installation (or
+        to whichever client is actually available).
+        """
+        target = resolve_launch_path(cfg.spotify_path, cfg.player)
+        if target is None:
+            return
+        _, path = target
+        if str(path) == cfg.spotify_path:
+            return
+        cfg.spotify_path = str(path)
+        try:
+            cfg.save()
+            log.info("Updated music program path to %s", cfg.spotify_path)
+        except Exception as exc:
+            log.warning("Could not save the updated music program path: %s", exc)
 
     @staticmethod
     def _migrate(data: dict) -> None:
