@@ -261,6 +261,10 @@ class SettingsWindow:
         self.var_launch = tk.BooleanVar(value=self.cfg.launch_spotify_if_closed)
         self.var_minimized = tk.BooleanVar(value=self.cfg.start_minimized)
         self.var_start_playing = tk.BooleanVar(value=self.cfg.start_playing_on_launch)
+        self.var_fade = tk.BooleanVar(value=self.cfg.fade_in_enabled)
+        self.var_fade_seconds = tk.StringVar(
+            value=_format_number(self.cfg.fade_in_seconds, 1)
+        )
         self.var_mic = tk.BooleanVar(value=self.cfg.pause_on_microphone)
 
         self.chk_launch = ttk.Checkbutton(
@@ -287,11 +291,29 @@ class SettingsWindow:
             variable=self.var_start_playing,
         ).grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(8, 3))
 
+        self.chk_fade = ttk.Checkbutton(
+            tab,
+            text="Musik langsam einblenden",
+            variable=self.var_fade,
+            command=self._sync_fade,
+        )
+        self.chk_fade.grid(row=row + 3, column=0, columnspan=2, sticky="w", pady=(8, 3))
+
+        fade_box = ttk.Frame(tab)
+        fade_box.grid(
+            row=row + 4, column=0, columnspan=2, sticky="w", padx=(22, 0), pady=3
+        )
+        ttk.Label(fade_box, text="Einblenddauer").pack(side="left")
+        self.spin_fade = self._spin(fade_box, self.var_fade_seconds, 0.5, 30.0, 0.5, 1)
+        self.spin_fade.pack(side="left", padx=(8, 0))
+        ttk.Label(fade_box, text="Sekunden").pack(side="left", padx=(6, 0))
+        self._sync_fade()
+
         ttk.Checkbutton(
             tab,
             text="Während Anrufen pausiert bleiben (Mikrofon aktiv)",
             variable=self.var_mic,
-        ).grid(row=row + 3, column=0, columnspan=2, sticky="w", pady=3)
+        ).grid(row=row + 5, column=0, columnspan=2, sticky="w", pady=3)
 
         try:
             autostart = is_autostart_enabled()
@@ -302,10 +324,10 @@ class SettingsWindow:
             tab,
             text="Beim Anmelden automatisch starten",
             variable=self.var_autostart,
-        ).grid(row=row + 4, column=0, columnspan=2, sticky="w", pady=(8, 3))
+        ).grid(row=row + 6, column=0, columnspan=2, sticky="w", pady=(8, 3))
 
         status = ttk.LabelFrame(tab, text="Aktuell", padding=(12, 8))
-        status.grid(row=row + 5, column=0, columnspan=2, sticky="ew", pady=(20, 0))
+        status.grid(row=row + 7, column=0, columnspan=2, sticky="ew", pady=(20, 0))
         self.var_status = tk.StringVar(value=getattr(self.filler, "status", "–"))
         ttk.Label(
             status, textvariable=self.var_status, font=("Segoe UI", 10, "bold")
@@ -628,6 +650,12 @@ class SettingsWindow:
         else:
             self.chk_minimized.state(["disabled"])
 
+    def _sync_fade(self) -> None:
+        if self.var_fade.get():
+            self.spin_fade.state(["!disabled"])
+        else:
+            self.spin_fade.state(["disabled"])
+
     def _add_process(self, tree: ttk.Treeview) -> None:
         taken = {
             str(tree.item(item, "values")[0]).lower() for item in tree.get_children()
@@ -715,6 +743,10 @@ class SettingsWindow:
         new.launch_spotify_if_closed = bool(self.var_launch.get())
         new.start_minimized = bool(self.var_minimized.get())
         new.start_playing_on_launch = bool(self.var_start_playing.get())
+        new.fade_in_enabled = bool(self.var_fade.get())
+        new.fade_in_seconds = self._read_number(
+            self.var_fade_seconds, "Einblenddauer", 0.5, 30.0, 1
+        )
         new.pause_on_microphone = bool(self.var_mic.get())
         new.ignore_system_sounds = bool(self.var_system_sounds.get())
         new.exception_processes = self._tree_values(self.tree_exceptions)
@@ -806,6 +838,8 @@ class SettingsWindow:
         self.var_launch.set(defaults.launch_spotify_if_closed)
         self.var_minimized.set(defaults.start_minimized)
         self.var_start_playing.set(defaults.start_playing_on_launch)
+        self.var_fade.set(defaults.fade_in_enabled)
+        self.var_fade_seconds.set(_format_number(defaults.fade_in_seconds, 1))
         self.var_mic.set(defaults.pause_on_microphone)
         self.var_system_sounds.set(defaults.ignore_system_sounds)
         self.var_hotkey_enable.set(defaults.hotkey_enable)
@@ -818,6 +852,7 @@ class SettingsWindow:
                 self.tree_exceptions.insert("", "end", values=(name,))
 
         self._sync_minimized()
+        self._sync_fade()
 
     def _cancel(self) -> None:
         self._close()

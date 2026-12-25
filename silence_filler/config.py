@@ -99,6 +99,11 @@ class Config:
     # Also start music on launch when the PC is already silent.
     start_playing_on_launch: bool = False
 
+    # Fade the music in from silence when Silence Filler starts it, so it
+    # doesn't suddenly blast at full volume.
+    fade_in_enabled: bool = True
+    fade_in_seconds: float = 3.0
+
     def validate(self) -> None:
         self.player = normalize_client(self.player)
         self.hotkey_enable = str(self.hotkey_enable).strip().lower()
@@ -107,6 +112,7 @@ class Config:
         self.pause_delay_seconds = max(0.1, float(self.pause_delay_seconds))
         self.audio_threshold = min(0.5, max(0.0, float(self.audio_threshold)))
         self.poll_interval_seconds = min(2.0, max(0.1, float(self.poll_interval_seconds)))
+        self.fade_in_seconds = min(30.0, max(0.5, float(self.fade_in_seconds)))
         self.spotify_path = str(self.spotify_path or "").strip()
 
         cleaned: list[str] = []

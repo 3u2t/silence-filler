@@ -111,7 +111,14 @@ class SpotifyController:
         except Exception:
             return None
 
-    async def play(self) -> bool:
+    async def play(self, before_start=None, on_requested=None, on_started=None) -> bool:
+        """Start playback.
+
+        Optional hooks let the caller fade the output in: ``before_start``
+        runs just before play is requested, ``on_requested`` right after the
+        request was sent (to catch a freshly opened audio session), and
+        ``on_started`` once playback is confirmed.
+        """
         session = await self._find_session()
 
         if session is None and self.cfg.launch_spotify_if_closed:
@@ -154,13 +161,22 @@ class SpotifyController:
             if info.playback_status == PLAYING:
                 return True
 
+            if before_start is not None:
+                before_start(client)
+
+            requested = False
             # A cold start sometimes ignores the first play request, so try twice.
             for attempt in range(2):
                 ok = await session.try_play_async()
                 self.log.info("%s try_play (attempt %d) -> %s", label, attempt + 1, ok)
+                if on_requested is not None and not requested:
+                    requested = True
+                    on_requested(client)
                 for _ in range(10):
                     await asyncio.sleep(0.25)
                     if session.get_playback_info().playback_status == PLAYING:
+                        if on_started is not None:
+                            on_started(client)
                         return True
                 await asyncio.sleep(0.5)
         except Exception as exc:

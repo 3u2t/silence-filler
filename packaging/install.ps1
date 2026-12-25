@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $AppName = "Silence Filler"
 $AppId = "3u2t.SilenceFiller"
-$Version = "1.5.0"
+$Version = "1.6.0"
 
 $Root = Split-Path -Parent $PSScriptRoot
 $SourceExe = Join-Path $Root "dist\SilenceFiller.exe"

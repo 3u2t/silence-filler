@@ -11,7 +11,7 @@ The settings window is in German, since that's the language I use it in. The cod
 ## What it does
 
 - Watches the Windows audio mixer and checks the peak level of every app's audio session.
-- After 4 seconds of silence, resumes the music.
+- After 4 seconds of silence, resumes the music and fades it in from silence instead of jumping straight to full volume. On by default, adjustable or can be turned off in the settings.
 - When another app starts playing audio, pauses the music after 0.8 seconds.
 - While the microphone is in use (Discord, Teams, Zoom, etc.), the music stays paused even when nobody is talking.
 - Starts Spotify or Rustify if it isn't running.
@@ -97,6 +97,7 @@ Changes apply as soon as you hit Save. No restart needed. Saving once also marks
 - How many seconds of other audio before the music pauses.
 - Start Spotify or Rustify when it's closed, and whether to start it minimized.
 - Start playing immediately on launch if the PC is already silent.
+- Fade the music in when it starts (on by default) and how long the fade takes.
 - Stay paused while the microphone is in use.
 - Start with Windows (adds or removes the Startup shortcut).
 
@@ -141,6 +142,8 @@ Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed 
 | `pause_on_microphone` | `true` | Don't start the music while the mic is in use. |
 | `ignore_system_sounds` | `true` | Ignore short Windows system sounds. |
 | `start_playing_on_launch` | `false` | Start playing on launch if the PC is already silent. |
+| `fade_in_enabled` | `true` | Fade the music in when Silence Filler starts or resumes it. |
+| `fade_in_seconds` | `3.0` | Length of the fade-in in seconds (0.5–30). |
 
 `config.json` is gitignored. On a fresh clone the app creates it with the defaults above.
 
@@ -149,6 +152,8 @@ Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed 
 The app enumerates the audio sessions on the default output device through `IAudioSessionManager2` (via pycaw) and reads each session's peak meter. A session counts as "playing" when its peak goes above the threshold. The session's process ID is mapped to an executable name with psutil, which is what the exception list matches against.
 
 Playback is controlled through the Windows Global System Media Transport Controls (via winsdk). That's the same API the hardware media keys use, so no credentials are needed. Spotify and Rustify both expose an SMTC session; Rustify calls its session `Rustify.exe`. When starting the client, Silence Filler passes `--minimized` to Spotify and `--autostart-minimized` to Rustify, and waits a moment for a cold-started Rustify to appear in SMTC before hitting play. Rustify 0.1.8 predates its minimized autostart switch, so that version opens its window normally; the flag is already in place for newer builds.
+
+The fade-in uses the music client's own session volume in the Windows mixer (`ISimpleAudioVolume`), so the system volume and other apps stay untouched. Before playback starts, Silence Filler remembers the client's current session volume and turns that session down to zero. Once the player reports that it's playing, the volume ramps back up to the remembered level over the configured time on a gentle curve. If playback fails or gets paused mid-fade, the remembered volume is put back. If the client had to be launched first and only creates its audio session once playback begins, Silence Filler catches that session as soon as it appears. Fade-in is on by default (3 seconds) and can be turned off under Settings > Verhalten.
 
 Microphone usage is detected the same way, but on the capture device. If any non-exempt process has an active capture session, the mic counts as busy.
 
@@ -163,6 +168,7 @@ A few details that matter in practice:
 - The first launch doesn't start the music just because the PC is quiet. It waits for an audio-to-silence transition, so it won't surprise you at boot. This can be changed in the settings.
 - If you pause the music yourself, it stays paused until the next audio-to-silence transition.
 - If the music is already playing when the app starts, the app takes over and will pause it when other audio appears.
+- The fade applies whenever Silence Filler starts or resumes playback, including the tray and settings play buttons. If you start playback yourself in the player, its volume is left alone.
 - During long pauses in a video (longer than the silence delay), the music can briefly start. Increase the silence delay if that's annoying.
 - Both Spotify and Rustify are always on the exception list, so neither player's own audio is mistaken for another app and pauses itself.
 - Only one instance can run at a time. A Windows mutex makes a second instance exit immediately.

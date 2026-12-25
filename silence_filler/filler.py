@@ -6,6 +6,7 @@ import threading
 import time
 
 from .audio_monitor import AudioMonitor, MicrophoneMonitor
+from .fader import VolumeFader
 from .spotify_control import PLAYING, SpotifyController
 
 
@@ -16,6 +17,7 @@ class Filler:
         self.audio = AudioMonitor(cfg, log)
         self.mic = MicrophoneMonitor(cfg, log)
         self.spotify = SpotifyController(cfg, log)
+        self.fader = VolumeFader(cfg, log)
 
         self.enabled = bool(cfg.enabled)
         self.status = "Startet …"
@@ -119,9 +121,24 @@ class Filler:
             coro.close()
             self.log.warning("Background loop is not running")
 
+    async def _play_music(self) -> bool:
+        """Ask the player to start and fade its session in from silence."""
+        try:
+            ok = await self.spotify.play(
+                before_start=self.fader.prepare,
+                on_requested=self.fader.arm,
+                on_started=self.fader.start_fade,
+            )
+        except Exception:
+            self.fader.abort(restore=True)
+            raise
+        if not ok:
+            self.fader.abort(restore=True)
+        return ok
+
     async def _manual_play(self) -> None:
         self._notify("Starte Musik …", 10)
-        ok = await self.spotify.play()
+        ok = await self._play_music()
         if ok:
             self._auto_active = True
             self._last_play_ts = time.monotonic()
@@ -133,6 +150,8 @@ class Filler:
 
     async def _manual_pause(self) -> None:
         ok = await self.spotify.pause()
+        if ok:
+            self.fader.abort(restore=True)
         self._auto_active = False
         self._handled_silence = True
         self._notify("Musik pausiert" if ok else "Pause fehlgeschlagen", 4)
@@ -148,14 +167,18 @@ class Filler:
         self._notify("Bereit", 3)
         self.log.info("Watching audio sessions (threshold %.4f)", self.cfg.audio_threshold)
 
-        while not self._stop.is_set():
-            started = time.monotonic()
-            try:
-                await self._tick()
-            except Exception:
-                self.log.exception("Tick failed")
-            elapsed = time.monotonic() - started
-            await asyncio.sleep(max(0.05, self.cfg.poll_interval_seconds - elapsed))
+        try:
+            while not self._stop.is_set():
+                started = time.monotonic()
+                try:
+                    await self._tick()
+                except Exception:
+                    self.log.exception("Tick failed")
+                elapsed = time.monotonic() - started
+                await asyncio.sleep(max(0.05, self.cfg.poll_interval_seconds - elapsed))
+        finally:
+            # Do not leave the music client quiet if we stop during a fade.
+            self.fader.abort(restore=True)
 
         self.log.info("Stopped")
 
@@ -168,6 +191,7 @@ class Filler:
                 self._pause_requested = False
                 if self._auto_active:
                     await self.spotify.pause()
+                    self.fader.abort(restore=True)
                     self._auto_active = False
                     self._spotify_status = None
             self.status = "Deaktiviert"
@@ -231,6 +255,7 @@ class Filler:
                 reason = f"Audio: {', '.join(sample.sources[:2])}"
             if reason:
                 if await self.spotify.pause():
+                    self.fader.abort(restore=True)
                     self._auto_active = False
                     self._spotify_status = None
                     self.log.info("Paused music client (%s)", reason)
@@ -252,7 +277,7 @@ class Filler:
             silence_for = now - self._silent_since
             self._notify("Stille erkannt – starte Musik …", 10)
             self.log.info("Silence for %.1fs, starting music client", silence_for)
-            if await self.spotify.play():
+            if await self._play_music():
                 self._auto_active = True
                 self._last_play_ts = time.monotonic()
                 self._spotify_status = PLAYING
@@ -274,6 +299,7 @@ class Filler:
                 and now - self._last_play_ts > 2.5
             ):
                 self._auto_active = False
+                self.fader.abort(restore=True)
                 self.log.info("Music client stopped playing on its own (manual pause/close)")
             elif status == PLAYING and not self._auto_active and not blocking:
                 # The user started music manually during a quiet phase: manage
