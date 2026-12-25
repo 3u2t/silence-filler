@@ -278,7 +278,11 @@ def main() -> int:
         hotkeys.start(filler)
     except Exception:
         log.exception("Could not start the global hotkeys")
-    show_settings = args.settings or not args.background
+    # The settings window opens explicitly, or once on first-time setup. After
+    # the settings have been saved, normal starts stay in the tray.
+    show_settings = args.settings or (not args.background and not cfg.configured)
+    if show_settings and not args.settings:
+        log.info("First start: opening settings")
     try:
         run_tray(filler, show_settings=show_settings)
     except Exception:

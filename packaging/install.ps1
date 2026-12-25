@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $AppName = "Silence Filler"
 $AppId = "3u2t.SilenceFiller"
-$Version = "1.4.0"
+$Version = "1.5.0"
 
 $Root = Split-Path -Parent $PSScriptRoot
 $SourceExe = Join-Path $Root "dist\SilenceFiller.exe"
@@ -58,7 +58,9 @@ $shell = New-Object -ComObject WScript.Shell
 
 $shortcut = $shell.CreateShortcut($StartMenuShortcut)
 $shortcut.TargetPath = $InstalledExe
-$shortcut.Arguments = "--settings"
+# No --settings: the app starts in the tray once configured. Launching this
+# shortcut again while the app is running still opens the settings window.
+$shortcut.Arguments = ""
 $shortcut.WorkingDirectory = $InstallDir
 $shortcut.WindowStyle = 1
 $shortcut.Description = "Musik bei Stille automatisch starten"
@@ -207,5 +209,7 @@ Write-Host ""
 Write-Host "Silence Filler taucht jetzt in der Windows-Suche auf."
 
 if (-not $NoLaunch) {
-    Start-Process -FilePath $InstalledExe -ArgumentList "--settings" -WorkingDirectory $InstallDir
+    # A fresh install opens the settings window once (configured=false);
+    # an update already has saved settings and starts directly in the tray.
+    Start-Process -FilePath $InstalledExe -WorkingDirectory $InstallDir
 }

@@ -45,6 +45,9 @@ class Config:
     # Master switch for the automatic behaviour. Toggled from the tray menu or
     # the global hotkeys; persisted so a restart keeps the last state.
     enabled: bool = True
+    # Internal: set after the settings were saved once. Later starts then go
+    # straight to the tray instead of opening the settings window again.
+    configured: bool = False
     # Global keyboard shortcuts. An empty string disables that shortcut.
     hotkey_enable: str = "ctrl+alt+shift+a"
     hotkey_disable: str = "ctrl+alt+shift+d"
@@ -122,11 +125,17 @@ class Config:
     @classmethod
     def load(cls) -> "Config":
         cfg = cls()
+        migrated = False
         if CONFIG_PATH.exists():
             try:
                 data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     cls._migrate(data)
+                    # Existing configs from before this flag have been in use
+                    # already, so they should keep starting quietly in the tray.
+                    if "configured" not in data:
+                        data["configured"] = True
+                        migrated = True
                     cls._apply(cfg, data)
             except Exception as exc:
                 log.warning("Could not read %s (%s); using defaults", CONFIG_PATH, exc)
@@ -137,11 +146,17 @@ class Config:
             except Exception as exc:
                 log.warning("Could not write default config: %s", exc)
         cfg.validate()
-        cls._repair_player_path(cfg)
+        if cls._repair_player_path(cfg):
+            migrated = True
+        if migrated:
+            try:
+                cfg.save()
+            except Exception as exc:
+                log.warning("Could not save migrated config: %s", exc)
         return cfg
 
     @staticmethod
-    def _repair_player_path(cfg: "Config") -> None:
+    def _repair_player_path(cfg: "Config") -> bool:
         """Replace a missing Spotify path with the detected client.
 
         Existing installs point at Spotify.exe. After switching to Rustify that
@@ -150,16 +165,13 @@ class Config:
         """
         target = resolve_launch_path(cfg.spotify_path, cfg.player)
         if target is None:
-            return
+            return False
         _, path = target
         if str(path) == cfg.spotify_path:
-            return
+            return False
         cfg.spotify_path = str(path)
-        try:
-            cfg.save()
-            log.info("Updated music program path to %s", cfg.spotify_path)
-        except Exception as exc:
-            log.warning("Could not save the updated music program path: %s", exc)
+        log.info("Updated music program path to %s", cfg.spotify_path)
+        return True
 
     @staticmethod
     def _migrate(data: dict) -> None:

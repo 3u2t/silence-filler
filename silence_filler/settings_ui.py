@@ -748,6 +748,7 @@ class SettingsWindow:
             messagebox.showerror("Eingabe prüfen", str(exc), parent=self.root)
             return
 
+        new.configured = True
         try:
             new.save()
         except Exception as exc:

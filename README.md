@@ -37,7 +37,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\install.ps1
 
 `build.ps1` creates `dist\SilenceFiller.exe` and installs PyInstaller into `.venv` if it isn't there yet. The installer copies the exe to `%LOCALAPPDATA%\Programs\Silence Filler`, adds a Start Menu entry, registers the app under Settings > Apps, and creates an autostart shortcut. On the first install it picks up your existing `config.json`.
 
-After that, search for "Silence Filler" in the Start Menu. Launching it opens the settings window; autostart starts it quietly in the tray. Uninstall it from Settings > Apps > Installed apps, or run `uninstall.ps1` from the install folder.
+After that, search for "Silence Filler" in the Start Menu. The first start opens the settings window once. Once you've saved your settings, launching the app goes straight to the tray; launching it again while it's already running opens the settings window. Autostart starts it quietly in the tray. Uninstall it from Settings > Apps > Installed apps, or run `uninstall.ps1` from the install folder.
 
 The installed version keeps its settings and log in `%APPDATA%\Silence Filler`. The source version keeps them next to `app.py`.
 
@@ -89,7 +89,7 @@ They work system-wide, even when the settings window is closed. You can change b
 
 ## Settings
 
-Changes apply as soon as you hit Save. No restart needed.
+Changes apply as soon as you hit Save. No restart needed. Saving once also marks setup as done, so future starts go straight to the tray instead of opening the settings window.
 
 **Behavior**
 
@@ -126,6 +126,7 @@ Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed 
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Master switch for the automatic behaviour. |
+| `configured` | `false` | Set after the first save; later starts go straight to the tray. Existing configs count as configured. |
 | `hotkey_enable` | `ctrl+alt+shift+a` | Global shortcut that turns autofill on. |
 | `hotkey_disable` | `ctrl+alt+shift+d` | Global shortcut that turns autofill off. |
 | `player` | `auto` | Music client: `auto`, `spotify`, or `rustify`. |
