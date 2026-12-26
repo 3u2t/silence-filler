@@ -6,6 +6,7 @@ import logging
 import sys
 import threading
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from silence_filler import __version__, hotkeys
 from silence_filler.config import LOG_PATH, Config
@@ -93,6 +94,28 @@ def _signal_event(name: str) -> bool:
     return True
 
 
+def _wait_for_pid(pid: int, timeout_ms: int = 20000) -> None:
+    """Wait for the previous instance to exit after an update restart."""
+    if pid <= 0:
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+        if not handle:
+            return
+        try:
+            kernel32.WaitForSingleObject(handle, int(timeout_ms))
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+
+
 def _quit_app(filler: Filler) -> None:
     try:
         from silence_filler.settings_ui import close_settings
@@ -173,6 +196,12 @@ def main() -> int:
         "--disable", action="store_true", help="turn autofill off in the running instance"
     )
     parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument(
+        "--wait-pid",
+        type=int,
+        default=0,
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args()
 
     set_app_user_model_id()
@@ -180,6 +209,10 @@ def main() -> int:
     enable_dpi_awareness()
     log = logging.getLogger("silence-filler")
     log.info("Starting Silence Filler %s", __version__)
+
+    if args.wait_pid:
+        log.info("Waiting for previous instance (PID %s) to exit", args.wait_pid)
+        _wait_for_pid(args.wait_pid)
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
@@ -234,6 +267,14 @@ def main() -> int:
 
     cfg = Config.load()
 
+    if getattr(sys, "frozen", False):
+        try:
+            from silence_filler.updater import cleanup_leftovers
+
+            cleanup_leftovers(Path(sys.executable))
+        except Exception:
+            log.debug("Could not clean up update leftovers", exc_info=True)
+
     if args.enable or args.disable:
         cfg.enabled = bool(args.enable)
         try:
@@ -284,6 +325,19 @@ def main() -> int:
         hotkeys.start(filler)
     except Exception:
         log.exception("Could not start the global hotkeys")
+
+    update_manager = None
+    try:
+        from silence_filler.updater import UpdateManager
+
+        update_manager = UpdateManager(
+            cfg, log, request_quit=lambda: _quit_app(filler)
+        )
+        filler.updates = update_manager
+        update_manager.start()
+    except Exception:
+        log.exception("Could not start the automatic update checker")
+
     # The settings window opens explicitly, or once on first-time setup. After
     # the settings have been saved, normal starts stay in the tray.
     show_settings = args.settings or (not args.background and not cfg.configured)
@@ -297,6 +351,9 @@ def main() -> int:
         filler.stop()
         filler.wait(2)
         return 1
+    finally:
+        if update_manager is not None:
+            update_manager.stop()
     return 0
 
 

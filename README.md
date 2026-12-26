@@ -17,6 +17,7 @@ The settings window is in German, since that's the language I use it in. The cod
 - Starts Spotify or Rustify if it isn't running.
 - Lives in the system tray and has a settings window, so there's no config file to edit by hand.
 - Adds global keyboard shortcuts to turn autofill on and off from anywhere.
+- Updates itself automatically from GitHub Releases: it checks after startup and every 6 hours, verifies and installs the new executable, then restarts quietly in the tray.
 
 No account, API key, or Premium subscription is involved. Playback is controlled through the same Windows media API (SMTC) that the play/pause keys on your keyboard use, so if the player responds to the media keys, Silence Filler can control it too.
 
@@ -118,6 +119,7 @@ Changes apply as soon as you hit Save. No restart needed. Saving once also marks
 - Peak threshold and polling interval, in case detection is too sensitive or too slow.
 - Music client: Automatic, Spotify, or Rustify. Automatic uses the configured or running client and otherwise looks for the usual installation.
 - Path to `Spotify.exe` or `Rustify.exe`, if it's installed somewhere unusual. If the saved path no longer exists, Silence Filler finds the installed client and updates the path itself.
+- Automatic updates: check or install new versions from GitHub Releases, and a button to check right now.
 - Quick actions: play/pause the music, open the log.
 
 ## Configuration
@@ -142,10 +144,26 @@ Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed 
 | `pause_on_microphone` | `true` | Don't start the music while the mic is in use. |
 | `ignore_system_sounds` | `true` | Ignore short Windows system sounds. |
 | `start_playing_on_launch` | `false` | Start playing on launch if the PC is already silent. |
+| `auto_update_enabled` | `true` | Check GitHub Releases and install updates automatically. |
 | `fade_in_enabled` | `true` | Fade the music in when Silence Filler starts or resumes it. |
 | `fade_in_seconds` | `3.0` | Length of the fade-in in seconds (0.5–30). |
 
 `config.json` is gitignored. On a fresh clone the app creates it with the defaults above.
+
+## Updates
+
+The installed app keeps itself up to date. It asks GitHub for the newest release of this repository shortly after startup and then every 6 hours. When a newer version exists, it downloads `SilenceFiller.exe`, checks its SHA-256 checksum and embedded file version, swaps it into the install folder and restarts itself quietly in the tray. Your settings stay untouched because they live in `%APPDATA%\Silence Filler`.
+
+Automatically updating is on by default. You can turn it off under **Settings > Erweitert > Updates**; the **Jetzt nach Updates suchen** button next to it checks immediately, asks before installing and shows whether you're already on the latest version. Only the installed copy (`%LOCALAPPDATA%\Programs\Silence Filler\SilenceFiller.exe`) updates itself; when you run from source, pull and rebuild with `build.ps1`.
+
+Releases are published from this repository with:
+
+```powershell
+.\build.ps1
+powershell -ExecutionPolicy Bypass -File .\packaging\release.ps1 -Notes "What changed in this version."
+```
+
+That uploads `SilenceFiller.exe` and its `.sha256` checksum file as a GitHub Release for the current version tag (`v1.7.0` for example). The updater only accepts releases that have both files.
 
 ## How it works
 
@@ -195,6 +213,13 @@ A few details that matter in practice:
 
 - Rustify needs to be running and have a track loaded so its SMTC session (`Rustify.exe`) exists.
 - If you switched from Spotify to Rustify, the old `Spotify.exe` path in `config.json` is replaced automatically on the next start. You can also pick Rustify under Settings > Erweitert.
+
+**The update doesn't install**
+
+- Updates only work for the installed app, not when running from source.
+- Look for `Update … available`, `Downloading update` or `Automatic update failed` in `silence-filler.log`.
+- Silence Filler needs to reach `api.github.com` and `github.com`. If GitHub is blocked or unreachable, the tray app keeps working as usual and tries again later.
+- A failed download or a checksum/version mismatch is discarded without touching the working executable.
 
 **Tray icon is missing**
 

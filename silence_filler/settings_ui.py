@@ -4,6 +4,7 @@ import copy
 import ctypes
 import logging
 import os
+import queue
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
@@ -11,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
+from . import __version__, updater
 from .config import CONFIG_PATH, LOG_PATH, Config
 from .hotkeys import parse_hotkey
 from .players import (
@@ -510,6 +512,10 @@ class SettingsWindow:
             value=PLAYER_LABELS[normalize_client(self.cfg.player)]
         )
         self.var_spotify_path = tk.StringVar(value=self.cfg.spotify_path)
+        self.var_auto_update = tk.BooleanVar(value=self.cfg.auto_update_enabled)
+        self.var_update_status = tk.StringVar(value=f"Installiert: Version {__version__}")
+        self._update_queue: queue.Queue = queue.Queue()
+        self._update_busy = False
 
         row = 0
         ttk.Label(tab, text="Pegel-Schwelle").grid(row=row, column=0, sticky="w")
@@ -595,6 +601,32 @@ class SettingsWindow:
         )
 
         row += 1
+        updates = ttk.LabelFrame(tab, text="Updates", padding=(12, 8))
+        updates.grid(row=row, column=0, columnspan=2, sticky="ew")
+        ttk.Checkbutton(
+            updates,
+            text="Automatisch nach Updates suchen und installieren",
+            variable=self.var_auto_update,
+        ).pack(anchor="w")
+        ttk.Label(
+            updates,
+            text="Prüft beim Start und danach alle 6 Stunden auf GitHub Releases "
+            "und startet die App nach einem Update neu.",
+            style="Hint.TLabel",
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 8))
+        update_row = ttk.Frame(updates)
+        update_row.pack(fill="x")
+        self.btn_check_updates = ttk.Button(
+            update_row, text="Jetzt nach Updates suchen", command=self._check_updates
+        )
+        self.btn_check_updates.pack(side="left")
+        ttk.Label(
+            update_row, textvariable=self.var_update_status, style="Hint.TLabel"
+        ).pack(side="left", padx=(10, 0))
+
+        row += 1
         ttk.Label(
             tab,
             text="Die Einstellungen werden in config.json gespeichert. "
@@ -606,6 +638,124 @@ class SettingsWindow:
         ttk.Button(tab, text="config.json öffnen", command=self._open_config).grid(
             row=row + 1, column=0, columnspan=2, sticky="w", pady=(8, 0)
         )
+
+    # ----------------------------------------------------------------- updates
+
+    def _check_updates(self) -> None:
+        if self._update_busy:
+            return
+        self._update_busy = True
+        self.var_update_status.set("Suche nach Updates …")
+        self.btn_check_updates.state(["disabled"])
+        manager = getattr(self.filler, "updates", None)
+
+        def worker() -> None:
+            try:
+                if manager is not None:
+                    info = manager.check()
+                else:
+                    info = updater.check_for_update(__version__)
+                self._update_queue.put(("checked", info))
+            except Exception as exc:
+                self._update_queue.put(("error", str(exc)))
+
+        threading.Thread(
+            target=worker, name="manual-update-check", daemon=True
+        ).start()
+        self._poll_update_queue()
+
+    def _poll_update_queue(self) -> None:
+        try:
+            while True:
+                kind, payload = self._update_queue.get_nowait()
+                self._handle_update_event(kind, payload)
+        except queue.Empty:
+            pass
+        except tk.TclError:
+            return
+        if self._update_busy:
+            try:
+                self.root.after(100, self._poll_update_queue)
+            except tk.TclError:
+                pass
+
+    def _finish_update_action(self, status: str) -> None:
+        self._update_busy = False
+        try:
+            self.var_update_status.set(status)
+            self.btn_check_updates.state(["!disabled"])
+        except tk.TclError:
+            pass
+
+    def _handle_update_event(self, kind: str, payload) -> None:
+        if kind == "error":
+            self._finish_update_action("Update-Suche fehlgeschlagen.")
+            messagebox.showerror("Updates", str(payload), parent=self.root)
+            return
+
+        if kind == "checked":
+            info = payload
+            if info is None:
+                self._finish_update_action(f"Version {__version__} ist aktuell.")
+                messagebox.showinfo(
+                    "Updates",
+                    f"Silence Filler {__version__} ist aktuell.",
+                    parent=self.root,
+                )
+                return
+            self.var_update_status.set(f"Update {info.version} verfügbar.")
+            install = messagebox.askyesno(
+                "Update verfügbar",
+                f"Version {info.version} ist verfügbar "
+                f"(installiert: {__version__}).\n\n"
+                "Jetzt herunterladen und installieren?",
+                parent=self.root,
+            )
+            if not install:
+                self._finish_update_action(f"Update {info.version} verfügbar.")
+                return
+            manager = getattr(self.filler, "updates", None)
+            if manager is None or manager.installed_exe() is None:
+                self._finish_update_action(f"Update {info.version} verfügbar.")
+                messagebox.showinfo(
+                    "Updates",
+                    f"Version {info.version} ist verfügbar.\n\n"
+                    "Automatische Installation gibt es nur in der installierten "
+                    "App; im Quellcode-Build bitte mit build.ps1 neu bauen.",
+                    parent=self.root,
+                )
+                return
+            self.var_update_status.set(f"Lade Update {info.version} …")
+
+            def installer() -> None:
+                try:
+                    manager.install(info)
+                    self._update_queue.put(("installed", info))
+                except Exception as exc:
+                    self._update_queue.put(("install_error", str(exc)))
+
+            threading.Thread(
+                target=installer, name="manual-update-install", daemon=True
+            ).start()
+            return
+
+        if kind == "installed":
+            info = payload
+            self._finish_update_action(f"Update {info.version} installiert.")
+            manager = getattr(self.filler, "updates", None)
+            messagebox.showinfo(
+                "Update installiert",
+                f"Silence Filler {info.version} wurde installiert.\n"
+                "Die App wird jetzt neu gestartet.",
+                parent=self.root,
+            )
+            if manager is not None:
+                manager.restart()
+            return
+
+        if kind == "install_error":
+            self._finish_update_action("Update fehlgeschlagen.")
+            messagebox.showerror("Update fehlgeschlagen", str(payload), parent=self.root)
 
     def _call_filler(self, name: str) -> None:
         action = getattr(self.filler, name, None)
@@ -743,6 +893,7 @@ class SettingsWindow:
         new.launch_spotify_if_closed = bool(self.var_launch.get())
         new.start_minimized = bool(self.var_minimized.get())
         new.start_playing_on_launch = bool(self.var_start_playing.get())
+        new.auto_update_enabled = bool(self.var_auto_update.get())
         new.fade_in_enabled = bool(self.var_fade.get())
         new.fade_in_seconds = self._read_number(
             self.var_fade_seconds, "Einblenddauer", 0.5, 30.0, 1
@@ -838,6 +989,7 @@ class SettingsWindow:
         self.var_launch.set(defaults.launch_spotify_if_closed)
         self.var_minimized.set(defaults.start_minimized)
         self.var_start_playing.set(defaults.start_playing_on_launch)
+        self.var_auto_update.set(defaults.auto_update_enabled)
         self.var_fade.set(defaults.fade_in_enabled)
         self.var_fade_seconds.set(_format_number(defaults.fade_in_seconds, 1))
         self.var_mic.set(defaults.pause_on_microphone)

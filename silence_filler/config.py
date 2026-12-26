@@ -99,6 +99,9 @@ class Config:
     # Also start music on launch when the PC is already silent.
     start_playing_on_launch: bool = False
 
+    # Check GitHub Releases for a newer version and install it automatically.
+    auto_update_enabled: bool = True
+
     # Fade the music in from silence when Silence Filler starts it, so it
     # doesn't suddenly blast at full volume.
     fade_in_enabled: bool = True
@@ -112,6 +115,7 @@ class Config:
         self.pause_delay_seconds = max(0.1, float(self.pause_delay_seconds))
         self.audio_threshold = min(0.5, max(0.0, float(self.audio_threshold)))
         self.poll_interval_seconds = min(2.0, max(0.1, float(self.poll_interval_seconds)))
+        self.auto_update_enabled = bool(self.auto_update_enabled)
         self.fade_in_seconds = min(30.0, max(0.5, float(self.fade_in_seconds)))
         self.spotify_path = str(self.spotify_path or "").strip()
 
