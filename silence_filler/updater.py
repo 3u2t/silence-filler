@@ -346,9 +346,18 @@ def _launch_updated(exe_path: Path, wait_pid: int) -> None:
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
             subprocess, "CREATE_NEW_PROCESS_GROUP", 0
         )
+    # A frozen PyInstaller app passes its private runtime environment on to
+    # child processes. The new instance must extract into its own folder so
+    # the outgoing process does not delete its files when it exits.
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    for key in list(env):
+        if key == "_MEIPASS2" or key.startswith("_PYI_"):
+            env.pop(key, None)
     subprocess.Popen(
         args,
         cwd=str(exe_path.parent),
+        env=env,
         close_fds=True,
         creationflags=flags,
     )
