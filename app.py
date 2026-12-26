@@ -213,13 +213,19 @@ def main() -> int:
             log.info("Another instance is already running")
             return 0
 
-        if _signal_event(SHOW_SETTINGS_EVENT):
-            log.info("Asked the running instance to show its settings")
-        else:
-            # Very old build without the event listener.
-            ctypes.windll.user32.MessageBoxW(
-                None, "Silence Filler läuft bereits.", "Silence Filler", 0x40
-            )
+        if args.settings:
+            if _signal_event(SHOW_SETTINGS_EVENT):
+                log.info("Asked the running instance to show its settings")
+            else:
+                # Very old build without the event listener.
+                ctypes.windll.user32.MessageBoxW(
+                    None, "Silence Filler läuft bereits.", "Silence Filler", 0x40
+                )
+            return 0
+
+        # A normal launch (Start Menu, taskbar, ...) must stay quiet when the
+        # tray app is already running. Settings live in the tray menu.
+        log.info("Another instance is already running")
         return 0
 
     if args.quit:

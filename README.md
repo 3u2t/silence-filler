@@ -37,7 +37,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\install.ps1
 
 `build.ps1` creates `dist\SilenceFiller.exe` and installs PyInstaller into `.venv` if it isn't there yet. The installer copies the exe to `%LOCALAPPDATA%\Programs\Silence Filler`, adds a Start Menu entry, registers the app under Settings > Apps, and creates an autostart shortcut. On the first install it picks up your existing `config.json`.
 
-After that, search for "Silence Filler" in the Start Menu. The first start opens the settings window once. Once you've saved your settings, launching the app goes straight to the tray; launching it again while it's already running opens the settings window. Autostart starts it quietly in the tray. Uninstall it from Settings > Apps > Installed apps, or run `uninstall.ps1` from the install folder.
+After that, search for "Silence Filler" in the Start Menu. The first start opens the settings window once. Once you've saved your settings, launching the app goes straight to the tray; if it's already running, launching it again does nothing. Open the settings from the tray icon. Autostart starts it quietly in the tray. Uninstall it from Settings > Apps > Installed apps, or run `uninstall.ps1` from the install folder.
 
 The installed version keeps its settings and log in `%APPDATA%\Silence Filler`. The source version keeps them next to `app.py`.
 
