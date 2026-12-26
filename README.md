@@ -86,41 +86,53 @@ Double-clicking the tray icon also opens the settings window.
 - `Ctrl+Alt+Shift+A` turns autofill on.
 - `Ctrl+Alt+Shift+D` turns autofill off.
 
-They work system-wide, even when the settings window is closed. You can change both under Settings > Tastenkürzel; leave a field empty to disable that hotkey. Deactivating stops the music from being started or paused automatically, and activating turns that behaviour back on. The state is saved in `config.json`, so it survives a restart.
+They work system-wide, even when the settings window is closed. You can change both under **Weitere Einstellungen > Tastenkürzel**; leave a field empty to disable that hotkey. Deactivating stops the music from being started or paused automatically, and activating turns that behaviour back on. The state is saved in `config.json`, so it survives a restart.
 
 ## Settings
 
 Changes apply as soon as you hit Save. No restart needed. Saving once also marks setup as done, so future starts go straight to the tray instead of opening the settings window.
 
-**Behavior**
+The window is dark and deliberately minimal. The main screen only shows what you normally touch:
 
 - How many seconds of silence before the music starts.
 - How many seconds of other audio before the music pauses.
+- Stay paused while the microphone is in use (calls, meetings, etc.).
+- Fade the music in when it starts (on by default).
+
+Everything else lives one click away under **Weitere Einstellungen**:
+
+**Wiedergabe**
+
 - Start Spotify or Rustify when it's closed, and whether to start it minimized.
 - Start playing immediately on launch if the PC is already silent.
-- Fade the music in when it starts (on by default) and how long the fade takes.
-- Stay paused while the microphone is in use.
-- Start with Windows (adds or removes the Startup shortcut).
+- Music client: Automatic, Spotify, or Rustify. Automatic uses the configured or running client and otherwise looks for the usual installation.
+- Path to `Spotify.exe` or `Rustify.exe`, if it's installed somewhere unusual. If the saved path no longer exists, Silence Filler finds the installed client and updates the path itself.
+- How long the fade-in takes.
 
-**Keyboard shortcuts**
+**Tastenkürzel**
 
 - Global shortcuts to turn autofill on and off. Defaults are `Ctrl+Alt+Shift+A` and `Ctrl+Alt+Shift+D`.
 - Leave a field empty to disable that shortcut. If Windows or another app already owns a combination, saving shows a warning.
 
-**Exceptions**
+**Ausnahmen**
 
 - Apps whose audio and microphone use should never pause the music. Discord, Discord PTB, and Yapper are already in the list.
 - The same list covers both audio and microphone. Spotify and Rustify themselves are always exempt.
 - Windows system sounds (error beeps, notification dings) are ignored by default. The checkbox can turn that off.
-- "Add..." shows a list of running programs, or you can type a process name.
+- "Hinzufügen..." shows a list of running programs, or you can type a process name.
 
-**Advanced**
+**Audio**
 
 - Peak threshold and polling interval, in case detection is too sensitive or too slow.
-- Music client: Automatic, Spotify, or Rustify. Automatic uses the configured or running client and otherwise looks for the usual installation.
-- Path to `Spotify.exe` or `Rustify.exe`, if it's installed somewhere unusual. If the saved path no longer exists, Silence Filler finds the installed client and updates the path itself.
+
+**System & Updates**
+
+- Start with Windows (adds or removes the Startup shortcut).
 - Automatic updates: check or install new versions from GitHub Releases, and a button to check right now.
-- Quick actions: play/pause the music, open the log.
+
+**Werkzeuge**
+
+- Quick actions: play/pause the music, open the log or `config.json`.
 
 ## Configuration
 
@@ -154,7 +166,7 @@ Settings are stored in `%APPDATA%\Silence Filler\config.json` for the installed 
 
 The installed app keeps itself up to date. It asks GitHub for the newest release of this repository shortly after startup and then every 6 hours. When a newer version exists, it downloads `SilenceFiller.exe`, checks its SHA-256 checksum and embedded file version, swaps it into the install folder and restarts itself quietly in the tray. Your settings stay untouched because they live in `%APPDATA%\Silence Filler`.
 
-Automatically updating is on by default. You can turn it off under **Settings > Erweitert > Updates**; the **Jetzt nach Updates suchen** button next to it checks immediately, asks before installing and shows whether you're already on the latest version. Only the installed copy (`%LOCALAPPDATA%\Programs\Silence Filler\SilenceFiller.exe`) updates itself; when you run from source, pull and rebuild with `build.ps1`.
+Automatically updating is on by default. You can turn it off under **Weitere Einstellungen > System & Updates**; the **Jetzt nach Updates suchen** button next to it checks immediately, asks before installing and shows whether you're already on the latest version. Only the installed copy (`%LOCALAPPDATA%\Programs\Silence Filler\SilenceFiller.exe`) updates itself; when you run from source, pull and rebuild with `build.ps1`.
 
 Releases are published from this repository with:
 
@@ -163,7 +175,7 @@ Releases are published from this repository with:
 powershell -ExecutionPolicy Bypass -File .\packaging\release.ps1 -Notes "What changed in this version."
 ```
 
-That uploads `SilenceFiller.exe` and its `.sha256` checksum file as a GitHub Release for the current version tag (`v1.7.0` for example). The updater only accepts releases that have both files.
+That uploads `SilenceFiller.exe` and its `.sha256` checksum file as a GitHub Release for the current version tag (`v1.8.0` for example). The updater only accepts releases that have both files.
 
 ## How it works
 
@@ -171,7 +183,7 @@ The app enumerates the audio sessions on the default output device through `IAud
 
 Playback is controlled through the Windows Global System Media Transport Controls (via winsdk). That's the same API the hardware media keys use, so no credentials are needed. Spotify and Rustify both expose an SMTC session; Rustify calls its session `Rustify.exe`. When starting the client, Silence Filler passes `--minimized` to Spotify and `--autostart-minimized` to Rustify, and waits a moment for a cold-started Rustify to appear in SMTC before hitting play. Rustify 0.1.8 predates its minimized autostart switch, so that version opens its window normally; the flag is already in place for newer builds.
 
-The fade-in uses the music client's own session volume in the Windows mixer (`ISimpleAudioVolume`), so the system volume and other apps stay untouched. Before playback starts, Silence Filler remembers the client's current session volume and turns that session down to zero. Once the player reports that it's playing, the volume ramps back up to the remembered level over the configured time on a gentle curve. If playback fails or gets paused mid-fade, the remembered volume is put back. If the client had to be launched first and only creates its audio session once playback begins, Silence Filler catches that session as soon as it appears. Fade-in is on by default (3 seconds) and can be turned off under Settings > Verhalten.
+The fade-in uses the music client's own session volume in the Windows mixer (`ISimpleAudioVolume`), so the system volume and other apps stay untouched. Before playback starts, Silence Filler remembers the client's current session volume and turns that session down to zero. Once the player reports that it's playing, the volume ramps back up to the remembered level over the configured time on a gentle curve. If playback fails or gets paused mid-fade, the remembered volume is put back. If the client had to be launched first and only creates its audio session once playback begins, Silence Filler catches that session as soon as it appears. Fade-in is on by default (3 seconds), sits on the main screen and the duration is under **Weitere Einstellungen > Wiedergabe**.
 
 Microphone usage is detected the same way, but on the capture device. If any non-exempt process has an active capture session, the mic counts as busy.
 
@@ -196,7 +208,7 @@ A few details that matter in practice:
 **The music doesn't start**
 
 - Open the player manually and play a track once. After that the app can resume playback. This matters most for Rustify: it only shows a media session once a track is loaded.
-- Under Settings > Erweitert, make sure the music client and program path point to what you actually use. Automatic should pick Rustify if only Rustify is installed.
+- Under **Weitere Einstellungen > Wiedergabe**, make sure the music client and program path point to what you actually use. Automatic should pick Rustify if only Rustify is installed.
 - Check `silence-filler.log`.
 
 **The music doesn't pause when YouTube is playing**
@@ -212,7 +224,7 @@ A few details that matter in practice:
 **Rustify doesn't respond**
 
 - Rustify needs to be running and have a track loaded so its SMTC session (`Rustify.exe`) exists.
-- If you switched from Spotify to Rustify, the old `Spotify.exe` path in `config.json` is replaced automatically on the next start. You can also pick Rustify under Settings > Erweitert.
+- If you switched from Spotify to Rustify, the old `Spotify.exe` path in `config.json` is replaced automatically on the next start. You can also pick Rustify under **Weitere Einstellungen > Wiedergabe**.
 
 **The update doesn't install**
 

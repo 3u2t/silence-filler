@@ -36,6 +36,29 @@ PLAYER_LABELS = {
 }
 PLAYER_VALUES = {label: value for value, label in PLAYER_LABELS.items()}
 
+WINDOW_WIDTH = 580
+
+# Dark palette, kept deliberately calm and low-contrast so the window does not
+# glare at night. The green accent matches the tray icon.
+BG = "#121613"
+FIELD = "#191f1b"
+FIELD_HOVER = "#1e2620"
+BORDER = "#2a342e"
+BORDER_STRONG = "#3b4940"
+TEXT = "#e8efe9"
+MUTED = "#8a998f"
+ACCENT = "#33c476"
+ACCENT_HOVER = "#48d68c"
+ACCENT_PRESSED = "#269f5e"
+ACCENT_TEXT = "#06140c"
+TREE_BG = "#151b17"
+
+FONT = ("Segoe UI", 10)
+FONT_LABEL = ("Segoe UI", 11)
+FONT_HINT = ("Segoe UI", 9)
+FONT_BOLD = ("Segoe UI", 10, "bold")
+FONT_SECTION = ("Segoe UI", 8, "bold")
+
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
 _user32 = None
@@ -60,6 +83,27 @@ def _get_user32():
         ]
         _user32 = user32
     return _user32
+
+
+def _apply_dark_titlebar(window: tk.Misc) -> None:
+    """Ask DWM to draw the title bar dark (Windows 10 2004+ / Windows 11)."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetParent.restype = ctypes.c_void_p
+        user32.GetParent.argtypes = [ctypes.c_void_p]
+        hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
+        value = ctypes.c_int(1)
+        for attribute in (20, 19):
+            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd),
+                ctypes.c_uint(attribute),
+                ctypes.byref(value),
+                ctypes.sizeof(value),
+            )
+            if result == 0:
+                break
+    except Exception:
+        pass
 
 
 def _format_number(value: float, decimals: int) -> str:
@@ -143,123 +187,45 @@ class SettingsWindow:
 
         self.root = tk.Tk()
         self.root.title(WINDOW_TITLE)
+        self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self._cancel)
         self.root.bind("<Escape>", lambda _event: self._cancel())
         self.root.bind("<Return>", lambda _event: self._save())
+        self.root.option_add("*TCombobox*Listbox.background", FIELD)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ACCENT_TEXT)
+        self.root.option_add("*TCombobox*Listbox.borderWidth", 0)
+
         self._icon_image = None
+        self._logo_image = None
+        self._check_images: dict[str, object] = {}
         self._set_window_icon()
 
+        self._page_key = "simple"
+        self._status_dot = None
+        self._poll_job = None
+        self._update_busy = False
+        self._update_queue: queue.Queue = queue.Queue()
+        self._update_jobs: set = set()
+        self.var_status = tk.StringVar(value=getattr(self.filler, "status", "–"))
+
+        self._init_variables()
         self._setup_style()
         self._build()
-        self._fix_size()
+        self._show_page("simple", reposition=True)
         self._flash()
+        self._poll_status()
+        self.root.after(20, lambda: _apply_dark_titlebar(self.root))
 
-    def _set_window_icon(self) -> None:
-        try:
-            from PIL import ImageTk
-
-            from .icon import make_icon
-
-            self._icon_image = ImageTk.PhotoImage(make_icon(True, False))
-            self.root.iconphoto(True, self._icon_image)
-        except Exception:
-            log.debug("Could not set the window icon", exc_info=True)
-
-    # ------------------------------------------------------------------ setup
-
-    def _setup_style(self) -> None:
-        style = ttk.Style(self.root)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
-            try:
-                tkfont.nametofont(name).configure(family="Segoe UI", size=10)
-            except tk.TclError:
-                pass
-        style.configure("Hint.TLabel", foreground="#5f6368")
-        style.configure("Title.TLabel", font=("Segoe UI", 13, "bold"))
-        style.configure("Subtitle.TLabel", foreground="#5f6368")
-
-    def _build(self) -> None:
-        outer = ttk.Frame(self.root, padding=(16, 14, 16, 12))
-        outer.grid(row=0, column=0, sticky="nsew")
-
-        header = ttk.Frame(outer)
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        ttk.Label(header, text="Einstellungen", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            header,
-            text="Änderungen gelten sofort nach dem Speichern.",
-            style="Subtitle.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
-
-        self.notebook = ttk.Notebook(outer)
-        self.notebook.grid(row=1, column=0, sticky="nsew")
-
-        self._build_behavior_tab()
-        self._build_hotkeys_tab()
-        self._build_exceptions_tab()
-        self._build_advanced_tab()
-
-        buttons = ttk.Frame(outer)
-        buttons.grid(row=2, column=0, sticky="ew", pady=(14, 0))
-        ttk.Button(buttons, text="Standardwerte", command=self._reset_defaults).pack(
-            side="left"
-        )
-        ttk.Button(
-            buttons, text="Speichern", command=self._save, default="active"
-        ).pack(side="right", padx=(8, 0))
-        ttk.Button(buttons, text="Abbrechen", command=self._cancel).pack(side="right")
-
-    # ------------------------------------------------------------ behavior tab
-
-    def _build_behavior_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=(16, 14))
-        self.notebook.add(tab, text="Verhalten")
-        tab.columnconfigure(1, weight=1)
-
+    def _init_variables(self) -> None:
         self.var_silence = tk.StringVar(
             value=_format_number(self.cfg.silence_delay_seconds, 1)
         )
         self.var_pause = tk.StringVar(
             value=_format_number(self.cfg.pause_delay_seconds, 1)
         )
-
-        row = 0
-        ttk.Label(tab, text="Musik starten nach").grid(
-            row=row, column=0, sticky="w", pady=(0, 2)
-        )
-        box = ttk.Frame(tab)
-        box.grid(row=row, column=1, sticky="w", pady=(0, 2))
-        self._spin(box, self.var_silence, 0.5, 600.0, 0.5, 1).pack(side="left")
-        ttk.Label(box, text="Sekunden ohne Ton").pack(side="left", padx=(8, 0))
-
-        ttk.Label(
-            tab,
-            text="So lange muss es still sein, bevor die Musik weiterläuft.",
-            style="Hint.TLabel",
-        ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
-
-        row += 2
-        ttk.Label(tab, text="Musik pausieren nach").grid(
-            row=row, column=0, sticky="w", pady=(0, 2)
-        )
-        box = ttk.Frame(tab)
-        box.grid(row=row, column=1, sticky="w", pady=(0, 2))
-        self._spin(box, self.var_pause, 0.2, 30.0, 0.1, 1).pack(side="left")
-        ttk.Label(box, text="Sekunden mit anderem Ton").pack(side="left", padx=(8, 0))
-
-        ttk.Label(
-            tab,
-            text="Kurz genug, damit die Musik nicht in ein Video hineinläuft.",
-            style="Hint.TLabel",
-        ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 16))
-
-        row += 2
-        ttk.Separator(tab).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-
-        row += 1
         self.var_launch = tk.BooleanVar(value=self.cfg.launch_spotify_if_closed)
         self.var_minimized = tk.BooleanVar(value=self.cfg.start_minimized)
         self.var_start_playing = tk.BooleanVar(value=self.cfg.start_playing_on_launch)
@@ -268,240 +234,9 @@ class SettingsWindow:
             value=_format_number(self.cfg.fade_in_seconds, 1)
         )
         self.var_mic = tk.BooleanVar(value=self.cfg.pause_on_microphone)
-
-        self.chk_launch = ttk.Checkbutton(
-            tab,
-            text="Musik starten, wenn der Client geschlossen ist",
-            variable=self.var_launch,
-            command=self._sync_minimized,
-        )
-        self.chk_launch.grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
-
-        self.chk_minimized = ttk.Checkbutton(
-            tab,
-            text="Musik-Client dabei minimiert öffnen",
-            variable=self.var_minimized,
-        )
-        self.chk_minimized.grid(
-            row=row + 1, column=0, columnspan=2, sticky="w", padx=(22, 0), pady=3
-        )
-        self._sync_minimized()
-
-        ttk.Checkbutton(
-            tab,
-            text="Beim Start der App sofort abspielen, wenn es still ist",
-            variable=self.var_start_playing,
-        ).grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(8, 3))
-
-        self.chk_fade = ttk.Checkbutton(
-            tab,
-            text="Musik langsam einblenden",
-            variable=self.var_fade,
-            command=self._sync_fade,
-        )
-        self.chk_fade.grid(row=row + 3, column=0, columnspan=2, sticky="w", pady=(8, 3))
-
-        fade_box = ttk.Frame(tab)
-        fade_box.grid(
-            row=row + 4, column=0, columnspan=2, sticky="w", padx=(22, 0), pady=3
-        )
-        ttk.Label(fade_box, text="Einblenddauer").pack(side="left")
-        self.spin_fade = self._spin(fade_box, self.var_fade_seconds, 0.5, 30.0, 0.5, 1)
-        self.spin_fade.pack(side="left", padx=(8, 0))
-        ttk.Label(fade_box, text="Sekunden").pack(side="left", padx=(6, 0))
-        self._sync_fade()
-
-        ttk.Checkbutton(
-            tab,
-            text="Während Anrufen pausiert bleiben (Mikrofon aktiv)",
-            variable=self.var_mic,
-        ).grid(row=row + 5, column=0, columnspan=2, sticky="w", pady=3)
-
-        try:
-            autostart = is_autostart_enabled()
-        except Exception:
-            autostart = False
-        self.var_autostart = tk.BooleanVar(value=autostart)
-        ttk.Checkbutton(
-            tab,
-            text="Beim Anmelden automatisch starten",
-            variable=self.var_autostart,
-        ).grid(row=row + 6, column=0, columnspan=2, sticky="w", pady=(8, 3))
-
-        status = ttk.LabelFrame(tab, text="Aktuell", padding=(12, 8))
-        status.grid(row=row + 7, column=0, columnspan=2, sticky="ew", pady=(20, 0))
-        self.var_status = tk.StringVar(value=getattr(self.filler, "status", "–"))
-        ttk.Label(
-            status, textvariable=self.var_status, font=("Segoe UI", 10, "bold")
-        ).pack(anchor="w")
-        ttk.Label(
-            status,
-            text="Live aus der Überwachung übernommen.",
-            style="Hint.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
-        self._poll_status()
-
-    def _poll_status(self) -> None:
-        try:
-            self.var_status.set(getattr(self.filler, "status", "–"))
-            self.root.after(1000, self._poll_status)
-        except tk.TclError:
-            pass
-
-    # ------------------------------------------------------------ hotkeys tab
-
-    def _build_hotkeys_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=(16, 14))
-        self.notebook.add(tab, text="Tastenkürzel")
-        tab.columnconfigure(1, weight=1)
-
         self.var_hotkey_enable = tk.StringVar(value=self.cfg.hotkey_enable)
         self.var_hotkey_disable = tk.StringVar(value=self.cfg.hotkey_disable)
-
-        ttk.Label(
-            tab, text="Globale Tastenkürzel", font=("Segoe UI", 10, "bold")
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-        ttk.Label(
-            tab,
-            text="Funktionieren systemweit, auch wenn Silence Filler nicht im "
-            "Vordergrund ist.",
-            style="Hint.TLabel",
-            wraplength=520,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 14))
-
-        ttk.Label(tab, text="Autofill aktivieren").grid(
-            row=2, column=0, sticky="w", pady=4
-        )
-        ttk.Entry(tab, textvariable=self.var_hotkey_enable, width=28).grid(
-            row=2, column=1, sticky="w", padx=(10, 0), pady=4
-        )
-
-        ttk.Label(tab, text="Autofill deaktivieren").grid(
-            row=3, column=0, sticky="w", pady=4
-        )
-        ttk.Entry(tab, textvariable=self.var_hotkey_disable, width=28).grid(
-            row=3, column=1, sticky="w", padx=(10, 0), pady=4
-        )
-
-        ttk.Label(
-            tab,
-            text="Format: ctrl+alt+shift+a. Erlaubt sind ctrl, alt, shift und win "
-            "sowie Buchstaben, Ziffern und F1-F24. Leer lassen, um ein Kürzel "
-            "abzuschalten.",
-            style="Hint.TLabel",
-            wraplength=520,
-            justify="left",
-        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
-
-        info = ttk.LabelFrame(tab, text="Hinweis", padding=(12, 8))
-        info.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(16, 0))
-        ttk.Label(
-            info,
-            text="Windows vergibt globale Tastenkürzel exklusiv. Ist eine "
-            "Kombination schon von einem anderen Programm belegt, erscheint "
-            "beim Speichern eine Warnung. Dann einfach ein anderes Kürzel "
-            "eintragen.",
-            style="Hint.TLabel",
-            wraplength=500,
-            justify="left",
-        ).pack(anchor="w")
-
-    # ---------------------------------------------------------- exceptions tab
-
-    def _build_exceptions_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=(16, 14))
-        self.notebook.add(tab, text="Ausnahmen")
-
-        always_exempt = set(ALWAYS_EXEMPT_PROCESSES)
-        exceptions = [
-            p for p in self.cfg.exception_processes if p.lower() not in always_exempt
-        ]
-        self.tree_exceptions = self._process_list(
-            tab,
-            "Diese Apps pausieren die Musik nicht",
-            "Die Musik läuft weiter, auch wenn diese Apps Ton machen oder das "
-            "Mikrofon benutzen – zum Beispiel discord.exe. Spotify und Rustify "
-            "selbst sind immer ausgenommen.",
-            exceptions,
-            height=8,
-        )
-
         self.var_system_sounds = tk.BooleanVar(value=self.cfg.ignore_system_sounds)
-        ttk.Checkbutton(
-            tab,
-            text="Windows-Systemtöne ignorieren "
-            "(Fehler- und Benachrichtigungssounds)",
-            variable=self.var_system_sounds,
-        ).pack(anchor="w", pady=(0, 10))
-
-        info = ttk.LabelFrame(tab, text="Gut zu wissen", padding=(12, 8))
-        info.pack(fill="x", pady=(0, 0))
-        ttk.Label(
-            info,
-            text="Die Ausnahmen gelten für beides: Ton und Mikrofon. "
-            "Trägt man Discord ein, läuft die Musik also auch im Discord-Call "
-            "weiter. Andere Apps wie ChatGPT pausieren die Musik weiterhin, "
-            "sobald sie das Mikrofon benutzen. Kurze Windows-Systemtöne "
-            "pausieren die Musik ebenfalls nicht.",
-            style="Hint.TLabel",
-            wraplength=520,
-            justify="left",
-        ).pack(anchor="w")
-        ttk.Label(
-            info,
-            text="Tipp: „Hinzufügen …“ zeigt alle gerade laufenden Programme.",
-            style="Hint.TLabel",
-        ).pack(anchor="w", pady=(6, 0))
-
-    def _process_list(
-        self, parent, title, hint, values, height: int = 4
-    ) -> ttk.Treeview:
-        frame = ttk.LabelFrame(parent, text=title, padding=(10, 8))
-        frame.pack(fill="both", expand=True, pady=(0, 10))
-
-        ttk.Label(
-            frame, text=hint, style="Hint.TLabel", wraplength=520, justify="left"
-        ).pack(anchor="w", pady=(0, 8))
-
-        body = ttk.Frame(frame)
-        body.pack(fill="both", expand=True)
-
-        tree = ttk.Treeview(
-            body,
-            columns=("name",),
-            show="headings",
-            height=height,
-            selectmode="extended",
-        )
-        tree.heading("name", text="Programm", anchor="w")
-        tree.column("name", width=420, anchor="w")
-        tree.pack(side="left", fill="both", expand=True)
-
-        scroll = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
-        scroll.pack(side="right", fill="y")
-        tree.configure(yscrollcommand=scroll.set)
-
-        for value in values:
-            tree.insert("", "end", values=(value,))
-
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(8, 0))
-        ttk.Button(
-            buttons, text="Hinzufügen …", command=lambda: self._add_process(tree)
-        ).pack(side="left")
-        ttk.Button(
-            buttons, text="Entfernen", command=lambda: self._remove_process(tree)
-        ).pack(side="left", padx=(6, 0))
-        return tree
-
-    # ------------------------------------------------------------ advanced tab
-
-    def _build_advanced_tab(self) -> None:
-        tab = ttk.Frame(self.notebook, padding=(16, 14))
-        self.notebook.add(tab, text="Erweitert")
-        tab.columnconfigure(1, weight=1)
-
         self.var_threshold = tk.StringVar(
             value=_format_number(self.cfg.audio_threshold, 4)
         )
@@ -513,131 +248,886 @@ class SettingsWindow:
         )
         self.var_spotify_path = tk.StringVar(value=self.cfg.spotify_path)
         self.var_auto_update = tk.BooleanVar(value=self.cfg.auto_update_enabled)
-        self.var_update_status = tk.StringVar(value=f"Installiert: Version {__version__}")
-        self._update_queue: queue.Queue = queue.Queue()
-        self._update_busy = False
+        self.var_update_status = tk.StringVar(value=f"Version {__version__}")
+        try:
+            autostart = is_autostart_enabled()
+        except Exception:
+            autostart = False
+        self.var_autostart = tk.BooleanVar(value=autostart)
 
-        row = 0
-        ttk.Label(tab, text="Pegel-Schwelle").grid(row=row, column=0, sticky="w")
-        self._spin(tab, self.var_threshold, 0.0001, 0.5, 0.0005, 4).grid(
-            row=row, column=1, sticky="w", padx=(10, 0)
+    def _set_window_icon(self) -> None:
+        try:
+            from PIL import ImageTk
+
+            from .icon import make_icon
+
+            self._icon_image = ImageTk.PhotoImage(make_icon(True, False))
+            self._logo_image = ImageTk.PhotoImage(make_icon(True, False, 40))
+            self.root.iconphoto(True, self._icon_image)
+        except Exception:
+            log.debug("Could not set the window icon", exc_info=True)
+
+    # ------------------------------------------------------------------ style
+
+    def _make_check_images(self) -> None:
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+        except Exception:
+            return
+        scale = 4
+        size = 18
+
+        def make(checked: bool, disabled: bool = False) -> object:
+            image = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(image)
+            box = (scale, scale, (size - 1) * scale, (size - 1) * scale)
+            if checked:
+                fill = "#2b5c40" if disabled else ACCENT
+                draw.rounded_rectangle(box, radius=4 * scale, fill=fill)
+                color = "#1a3324" if disabled else ACCENT_TEXT
+                points = [
+                    (4.6 * scale, 9.2 * scale),
+                    (7.7 * scale, 12.2 * scale),
+                    (13.5 * scale, 5.8 * scale),
+                ]
+                draw.line(points, fill=color, width=2 * scale, joint="curve")
+            else:
+                outline = "#2a352e" if disabled else BORDER_STRONG
+                fill = "#141916" if disabled else FIELD
+                draw.rounded_rectangle(
+                    box, radius=4 * scale, fill=fill, outline=outline, width=scale
+                )
+            return ImageTk.PhotoImage(image.resize((size, size), Image.LANCZOS))
+
+        self._check_images = {
+            "off": make(False),
+            "on": make(True),
+            "off_disabled": make(False, True),
+            "on_disabled": make(True, True),
+        }
+
+    def _setup_style(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+            try:
+                tkfont.nametofont(name).configure(family="Segoe UI", size=10)
+            except tk.TclError:
+                pass
+
+        self._make_check_images()
+        if len(self._check_images) == 4:
+            style.element_create(
+                "Dark.Checkbutton.indicator",
+                "image",
+                self._check_images["off"],
+                ("disabled", self._check_images["off_disabled"]),
+                ("selected", self._check_images["on"]),
+                ("disabled", "selected", self._check_images["on_disabled"]),
+            )
+            style.layout(
+                "TCheckbutton",
+                [
+                    (
+                        "Checkbutton.padding",
+                        {
+                            "sticky": "nswe",
+                            "children": [
+                                (
+                                    "Dark.Checkbutton.indicator",
+                                    {"side": "left", "sticky": ""},
+                                ),
+                                (
+                                    "Checkbutton.focus",
+                                    {
+                                        "side": "left",
+                                        "sticky": "w",
+                                        "children": [
+                                            ("Checkbutton.label", {"sticky": "nswe"})
+                                        ],
+                                    },
+                                ),
+                            ],
+                        },
+                    )
+                ],
+            )
+
+        style.configure(
+            ".",
+            background=BG,
+            foreground=TEXT,
+            font=FONT,
+            focuscolor=BG,
+            bordercolor=BORDER,
         )
-        ttk.Label(
-            tab,
-            text="Standard 0,0015. Höher = unempfindlicher, niedriger = "
-            "empfindlicher.",
-            style="Hint.TLabel",
-        ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=TEXT, font=FONT)
 
-        row += 2
-        ttk.Label(tab, text="Abtastrate").grid(row=row, column=0, sticky="w")
-        box = ttk.Frame(tab)
-        box.grid(row=row, column=1, sticky="w", padx=(10, 0))
-        self._spin(box, self.var_poll, 0.1, 2.0, 0.05, 2).pack(side="left")
-        ttk.Label(box, text="Sekunden").pack(side="left", padx=(8, 0))
-        ttk.Label(
-            tab,
-            text="Kleiner = reagiert schneller, kostet aber mehr CPU. "
-            "Standard 0,25.",
-            style="Hint.TLabel",
-        ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        style.configure(
+            "TCheckbutton",
+            background=BG,
+            foreground=TEXT,
+            font=FONT,
+            padding=(0, 5),
+            indicatorcolor=BG,
+        )
+        style.map(
+            "TCheckbutton",
+            background=[("active", BG)],
+            foreground=[("disabled", "#5e6d63")],
+        )
+        style.configure(
+            "Large.TCheckbutton",
+            background=BG,
+            foreground=TEXT,
+            font=("Segoe UI", 11),
+            padding=(0, 8),
+        )
+        style.map(
+            "Large.TCheckbutton",
+            background=[("active", BG)],
+            foreground=[("disabled", "#5e6d63")],
+        )
 
-        row += 2
-        ttk.Label(tab, text="Musik-Client").grid(
-            row=row, column=0, sticky="w", pady=(0, 2)
+        style.configure(
+            "TButton",
+            background="#1f2822",
+            foreground=TEXT,
+            bordercolor=BORDER,
+            lightcolor="#1f2822",
+            darkcolor="#1f2822",
+            focuscolor=BG,
+            padding=(14, 6),
+            font=FONT,
+        )
+        style.map(
+            "TButton",
+            background=[
+                ("disabled", "#171c19"),
+                ("pressed", "#141916"),
+                ("active", "#28342c"),
+            ],
+            foreground=[("disabled", "#5e6d63")],
+            bordercolor=[("focus", ACCENT), ("active", BORDER_STRONG)],
+        )
+
+        style.configure(
+            "Accent.TButton",
+            background=ACCENT,
+            foreground=ACCENT_TEXT,
+            bordercolor=ACCENT,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            focuscolor=BG,
+            padding=(18, 6),
+            font=("Segoe UI", 10, "bold"),
+        )
+        style.map(
+            "Accent.TButton",
+            background=[
+                ("disabled", "#2b5c40"),
+                ("pressed", ACCENT_PRESSED),
+                ("active", ACCENT_HOVER),
+            ],
+            foreground=[("disabled", "#7fa58d")],
+            bordercolor=[("active", ACCENT_HOVER), ("pressed", ACCENT_PRESSED)],
+        )
+
+        style.configure(
+            "Ghost.TButton",
+            background=BG,
+            foreground=MUTED,
+            bordercolor=BG,
+            lightcolor=BG,
+            darkcolor=BG,
+            focuscolor=BG,
+            padding=(8, 6),
+            font=FONT_HINT,
+        )
+        style.map(
+            "Ghost.TButton",
+            background=[("pressed", "#1a221d"), ("active", "#1d2620")],
+            foreground=[("active", TEXT)],
+            bordercolor=[("active", "#1d2620"), ("pressed", "#1a221d")],
+        )
+
+        style.configure(
+            "Link.TButton",
+            background=BG,
+            foreground=MUTED,
+            bordercolor=BG,
+            lightcolor=BG,
+            darkcolor=BG,
+            focuscolor=BG,
+            padding=(6, 5),
+            font=FONT_HINT,
+        )
+        style.map(
+            "Link.TButton",
+            background=[("pressed", "#1a221d"), ("active", "#1d2620")],
+            foreground=[("active", TEXT)],
+            bordercolor=[("active", "#1d2620"), ("pressed", "#1a221d")],
+        )
+
+        style.configure(
+            "TEntry",
+            fieldbackground=FIELD,
+            foreground=TEXT,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+            insertcolor=TEXT,
+            padding=(8, 6),
+        )
+        style.map(
+            "TEntry",
+            bordercolor=[("focus", ACCENT)],
+            lightcolor=[("focus", ACCENT)],
+            darkcolor=[("focus", ACCENT)],
+        )
+
+        style.configure(
+            "TCombobox",
+            fieldbackground=FIELD,
+            background=FIELD,
+            foreground=TEXT,
+            arrowcolor=MUTED,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+            padding=(8, 6),
+            arrowsize=12,
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", FIELD), ("disabled", "#171c19")],
+            foreground=[("readonly", TEXT), ("disabled", "#5e6d63")],
+            background=[("readonly", FIELD), ("active", FIELD_HOVER)],
+            selectbackground=[("readonly", FIELD)],
+            selectforeground=[("readonly", TEXT)],
+            bordercolor=[("focus", ACCENT)],
+            arrowcolor=[("disabled", "#4b5850")],
+        )
+
+        style.configure(
+            "TSpinbox",
+            fieldbackground=FIELD,
+            background=FIELD,
+            foreground=TEXT,
+            arrowcolor=MUTED,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+            padding=(8, 5),
+            arrowsize=12,
+        )
+        style.map(
+            "TSpinbox",
+            fieldbackground=[("disabled", "#151a17")],
+            foreground=[("disabled", "#5e6d63")],
+            arrowcolor=[("disabled", "#3a4640")],
+            bordercolor=[("focus", ACCENT)],
+        )
+
+        style.configure(
+            "Treeview",
+            background=TREE_BG,
+            fieldbackground=TREE_BG,
+            foreground=TEXT,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+            relief="flat",
+            rowheight=29,
+            font=FONT,
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", "#245037")],
+            foreground=[("selected", "#f4fbf6")],
+        )
+        style.configure(
+            "Treeview.Heading",
+            background="#1c241f",
+            foreground=MUTED,
+            bordercolor=BORDER,
+            lightcolor="#1c241f",
+            darkcolor="#1c241f",
+            relief="flat",
+            font=FONT_SECTION,
+            padding=(10, 7),
+        )
+        style.map("Treeview.Heading", background=[("active", "#232d27")])
+
+        try:
+            style.layout(
+                "Vertical.TScrollbar",
+                [
+                    (
+                        "Vertical.TScrollbar.trough",
+                        {
+                            "sticky": "ns",
+                            "children": [
+                                (
+                                    "Vertical.TScrollbar.thumb",
+                                    {"expand": "1", "sticky": "nswe"},
+                                )
+                            ],
+                        },
+                    )
+                ],
+            )
+        except tk.TclError:
+            pass
+        style.configure(
+            "Vertical.TScrollbar",
+            background="#44564b",
+            troughcolor="#191f1b",
+            bordercolor="#191f1b",
+            lightcolor="#44564b",
+            darkcolor="#44564b",
+            arrowcolor=MUTED,
+            gripcount=0,
+            arrowsize=11,
+        )
+        style.map(
+            "Vertical.TScrollbar",
+            background=[("active", "#5c7264")],
+            arrowcolor=[("active", TEXT)],
+        )
+
+    # ------------------------------------------------------------------ layout
+
+    def _build(self) -> None:
+        main = tk.Frame(self.root, bg=BG)
+        main.pack(fill="both", expand=True, padx=24, pady=(18, 16))
+
+        header = tk.Frame(main, bg=BG)
+        header.pack(fill="x")
+        brand = tk.Frame(header, bg=BG)
+        brand.pack(side="left")
+        if self._logo_image is not None:
+            tk.Label(brand, image=self._logo_image, bg=BG, bd=0).pack(
+                side="left", padx=(0, 10)
+            )
+        brand_text = tk.Frame(brand, bg=BG)
+        brand_text.pack(side="left")
+        tk.Label(
+            brand_text,
+            text="Silence Filler",
+            bg=BG,
+            fg=TEXT,
+            font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            brand_text,
+            text=f"Musik bei Stille · v{__version__}",
+            bg=BG,
+            fg=MUTED,
+            font=FONT_HINT,
+        ).pack(anchor="w")
+
+        status = tk.Frame(header, bg=BG)
+        status.pack(side="right", anchor="n")
+        dot = tk.Canvas(
+            status, width=10, height=10, bg=BG, highlightthickness=0, bd=0
+        )
+        dot.pack(side="left", anchor="n", pady=(7, 0))
+        dot.create_oval(1, 1, 9, 9, fill="#7f9a8b", outline="", tags="dot")
+        self._status_dot = dot
+        tk.Label(
+            status,
+            textvariable=self.var_status,
+            bg=BG,
+            fg=MUTED,
+            font=FONT,
+            wraplength=205,
+            justify="right",
+            anchor="e",
+        ).pack(side="left", padx=(7, 0))
+
+        footer = tk.Frame(main, bg=BG)
+        footer.pack(side="bottom", fill="x", pady=(14, 0))
+        ttk.Button(
+            footer,
+            text="Standardwerte",
+            style="Ghost.TButton",
+            command=self._reset_defaults,
+        ).pack(side="left")
+        ttk.Button(
+            footer,
+            text="Speichern",
+            style="Accent.TButton",
+            command=self._save,
+        ).pack(side="right")
+        ttk.Button(footer, text="Abbrechen", command=self._cancel).pack(
+            side="right", padx=(0, 8)
+        )
+
+        tk.Frame(main, bg=BORDER, height=1).pack(side="bottom", fill="x", pady=(12, 0))
+
+        self.view = tk.Frame(main, bg=BG)
+        self.view.pack(fill="both", expand=True, pady=(14, 0))
+
+        self._simple_page = tk.Frame(self.view, bg=BG)
+        self._advanced_page = tk.Frame(self.view, bg=BG)
+        self._build_simple_page(self._simple_page)
+        self._build_advanced_page(self._advanced_page)
+
+    def _build_simple_page(self, page: tk.Frame) -> None:
+        form = tk.Frame(page, bg=BG)
+        form.pack(fill="x")
+        form.columnconfigure(0, weight=1)
+
+        def timing_row(
+            row: int,
+            text: str,
+            variable: tk.StringVar,
+            low: float,
+            high: float,
+            step: float,
+            decimals: int,
+        ) -> None:
+            tk.Label(
+                form, text=text, bg=BG, fg=TEXT, font=FONT_LABEL
+            ).grid(row=row, column=0, sticky="w", pady=6)
+            box = tk.Frame(form, bg=BG)
+            box.grid(row=row, column=1, sticky="e", pady=6)
+            self._spin(box, variable, low, high, step, decimals, width=7).pack(
+                side="left"
+            )
+            tk.Label(box, text="Sek.", bg=BG, fg=MUTED, font=FONT_HINT).pack(
+                side="left", padx=(7, 0)
+            )
+
+        timing_row(0, "Stille bis Musik startet", self.var_silence, 0.5, 600.0, 0.5, 1)
+        timing_row(1, "Pause bei anderem Ton", self.var_pause, 0.2, 30.0, 0.1, 1)
+
+        tk.Frame(page, bg=BORDER, height=1).pack(fill="x", pady=(14, 12))
+
+        toggles = tk.Frame(page, bg=BG)
+        toggles.pack(fill="x")
+        self.chk_mic = ttk.Checkbutton(
+            toggles,
+            text="Während Anrufen pausiert bleiben",
+            variable=self.var_mic,
+            style="Large.TCheckbutton",
+        )
+        self.chk_mic.pack(anchor="w")
+        self.chk_fade = ttk.Checkbutton(
+            toggles,
+            text="Musik langsam einblenden",
+            variable=self.var_fade,
+            command=self._sync_fade,
+            style="Large.TCheckbutton",
+        )
+        self.chk_fade.pack(anchor="w")
+
+        more = tk.Button(
+            page,
+            text="Weitere Einstellungen  →",
+            command=lambda: self._show_page("advanced"),
+            bg=BG,
+            fg=ACCENT,
+            activebackground=BG,
+            activeforeground=ACCENT_HOVER,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            font=("Segoe UI", 10, "bold"),
+            padx=0,
+            pady=0,
+            anchor="w",
+        )
+        more.pack(anchor="w", pady=(18, 4))
+        more.bind("<Enter>", lambda _e: more.configure(fg=ACCENT_HOVER))
+        more.bind("<Leave>", lambda _e: more.configure(fg=ACCENT))
+
+    # --------------------------------------------------------- advanced page
+
+    def _build_advanced_page(self, page: tk.Frame) -> None:
+        top = tk.Frame(page, bg=BG)
+        top.pack(fill="x", pady=(0, 4))
+        back = tk.Button(
+            top,
+            text="←  Zurück",
+            command=lambda: self._show_page("simple"),
+            bg=BG,
+            fg=ACCENT,
+            activebackground=BG,
+            activeforeground=ACCENT_HOVER,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            font=FONT_BOLD,
+            padx=0,
+            pady=0,
+        )
+        back.pack(side="left")
+        tk.Label(
+            top, text="Weitere Einstellungen", bg=BG, fg=TEXT, font=FONT_BOLD
+        ).pack(side="left", padx=(14, 0))
+
+        wrap = tk.Frame(page, bg=BG)
+        wrap.pack(fill="both", expand=True, pady=(6, 0))
+        self._adv_canvas = tk.Canvas(
+            wrap, bg=BG, highlightthickness=0, bd=0, yscrollincrement=24
+        )
+        scroll = ttk.Scrollbar(
+            wrap, orient="vertical", command=self._adv_canvas.yview
+        )
+        self._adv_canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y", padx=(6, 0))
+        self._adv_canvas.pack(side="left", fill="both", expand=True)
+
+        inner = tk.Frame(self._adv_canvas, bg=BG)
+        inner.pack(fill="both", expand=True)
+        self._adv_inner = inner
+        window_id = self._adv_canvas.create_window(
+            (0, 0), window=inner, anchor="nw"
+        )
+        inner.bind(
+            "<Configure>",
+            lambda _e: self._adv_canvas.configure(
+                scrollregion=self._adv_canvas.bbox("all")
+            ),
+        )
+        self._adv_canvas.bind(
+            "<Configure>",
+            lambda event: self._adv_canvas.itemconfigure(window_id, width=event.width),
+        )
+        self.root.bind("<MouseWheel>", self._on_mousewheel)
+
+        self._build_playback_section(inner)
+        self._build_hotkeys_section(inner)
+        self._build_exceptions_section(inner)
+        self._build_audio_section(inner)
+        self._build_system_section(inner)
+        self._build_tools_section(inner)
+
+    def _section(self, parent: tk.Frame, title: str) -> tk.Frame:
+        first = not getattr(self, "_first_section_done", False)
+        self._first_section_done = True
+        if not first:
+            tk.Frame(parent, bg=BORDER, height=1).pack(fill="x", pady=(16, 0))
+        tk.Label(
+            parent,
+            text=title.upper(),
+            bg=BG,
+            fg=ACCENT,
+            font=FONT_SECTION,
+            anchor="w",
+        ).pack(fill="x", pady=(0 if first else 13, 7))
+        body = tk.Frame(parent, bg=BG)
+        body.pack(fill="x", padx=(2, 4))
+        return body
+
+    def _field_frame(self, parent: tk.Frame) -> tk.Frame:
+        frame = tk.Frame(parent, bg=BG)
+        frame.pack(fill="x", pady=(8, 0))
+        frame.columnconfigure(1, weight=1)
+        return frame
+
+    def _build_playback_section(self, parent: tk.Frame) -> None:
+        body = self._section(parent, "Wiedergabe")
+        self.chk_launch = ttk.Checkbutton(
+            body,
+            text="Musik starten, wenn der Client geschlossen ist",
+            variable=self.var_launch,
+            command=self._sync_minimized,
+        )
+        self.chk_launch.pack(anchor="w")
+        self.chk_minimized = ttk.Checkbutton(
+            body,
+            text="Musik-Client dabei minimiert öffnen",
+            variable=self.var_minimized,
+        )
+        self.chk_minimized.pack(anchor="w", padx=(26, 0))
+        self.chk_start_playing = ttk.Checkbutton(
+            body,
+            text="Beim Start der App sofort abspielen, wenn es still ist",
+            variable=self.var_start_playing,
+        )
+        self.chk_start_playing.pack(anchor="w", pady=(4, 0))
+
+        row = self._field_frame(body)
+        tk.Label(row, text="Musik-Client", bg=BG, fg=TEXT, font=FONT).grid(
+            row=0, column=0, sticky="w", padx=(0, 14)
         )
         self.cmb_player = ttk.Combobox(
-            tab,
+            row,
             textvariable=self.var_player,
             values=list(PLAYER_LABELS.values()),
             state="readonly",
-            width=38,
+            width=34,
         )
-        self.cmb_player.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=(0, 2))
+        self.cmb_player.grid(row=0, column=1, sticky="w")
         self.cmb_player.bind("<<ComboboxSelected>>", self._on_player_changed)
-        ttk.Label(
-            tab,
-            text="Automatisch nimmt den laufenden Client und findet sonst die "
-            "übliche Installation.",
-            style="Hint.TLabel",
-        ).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 12))
 
-        row += 2
-        ttk.Label(tab, text="Musik-Programm").grid(
-            row=row, column=0, columnspan=2, sticky="w"
+        row = self._field_frame(body)
+        tk.Label(row, text="Musik-Programm", bg=BG, fg=TEXT, font=FONT).grid(
+            row=0, column=0, sticky="w", padx=(0, 14)
         )
-        path_box = ttk.Frame(tab)
-        path_box.grid(
-            row=row + 1, column=0, columnspan=2, sticky="ew", pady=(4, 0)
-        )
+        path_box = tk.Frame(row, bg=BG)
+        path_box.grid(row=0, column=1, sticky="ew")
         path_box.columnconfigure(0, weight=1)
         ttk.Entry(path_box, textvariable=self.var_spotify_path).grid(
             row=0, column=0, sticky="ew"
         )
-        ttk.Button(path_box, text="Durchsuchen …", command=self._browse_spotify).grid(
-            row=0, column=1, padx=(6, 0)
-        )
-        ttk.Label(
-            tab,
-            text="Pfad zu Spotify.exe oder Rustify.exe. Fehlt die Datei, wird "
-            "die übliche Installation gesucht.",
-            style="Hint.TLabel",
-        ).grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(4, 16))
-
-        row += 3
-        ttk.Separator(tab).grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-        row += 1
-
-        quick = ttk.LabelFrame(tab, text="Schnellzugriff", padding=(12, 8))
-        quick.grid(row=row, column=0, columnspan=2, sticky="ew")
         ttk.Button(
-            quick, text="Musik starten", command=lambda: self._call_filler("manual_play")
+            path_box, text="Durchsuchen …", command=self._browse_spotify
+        ).grid(row=0, column=1, padx=(8, 0))
+
+        row = self._field_frame(body)
+        tk.Label(row, text="Einblenddauer", bg=BG, fg=TEXT, font=FONT).grid(
+            row=0, column=0, sticky="w", padx=(0, 14)
+        )
+        fade_box = tk.Frame(row, bg=BG)
+        fade_box.grid(row=0, column=1, sticky="w")
+        self.spin_fade = self._spin(
+            fade_box, self.var_fade_seconds, 0.5, 30.0, 0.5, 1
+        )
+        self.spin_fade.pack(side="left")
+        tk.Label(fade_box, text="Sek.", bg=BG, fg=MUTED, font=FONT_HINT).pack(
+            side="left", padx=(7, 0)
+        )
+        self._sync_minimized()
+        self._sync_fade()
+
+    def _build_hotkeys_section(self, parent: tk.Frame) -> None:
+        body = self._section(parent, "Tastenkürzel")
+        row = self._field_frame(body)
+        tk.Label(row, text="Autofill aktivieren", bg=BG, fg=TEXT, font=FONT).grid(
+            row=0, column=0, sticky="w", padx=(0, 14)
+        )
+        ttk.Entry(row, textvariable=self.var_hotkey_enable, width=28).grid(
+            row=0, column=1, sticky="w"
+        )
+
+        row = self._field_frame(body)
+        tk.Label(row, text="Autofill deaktivieren", bg=BG, fg=TEXT, font=FONT).grid(
+            row=0, column=0, sticky="w", padx=(0, 14)
+        )
+        ttk.Entry(row, textvariable=self.var_hotkey_disable, width=28).grid(
+            row=0, column=1, sticky="w"
+        )
+        tk.Label(
+            body,
+            text="z. B. ctrl+alt+shift+a  ·  leer lassen schaltet das Kürzel aus",
+            bg=BG,
+            fg=MUTED,
+            font=FONT_HINT,
+            anchor="w",
+        ).pack(fill="x", pady=(7, 0))
+
+    def _build_exceptions_section(self, parent: tk.Frame) -> None:
+        body = self._section(parent, "Ausnahmen")
+        tk.Label(
+            body,
+            text="Diese Apps pausieren die Musik nicht – Ton und Mikrofon zählen beide.",
+            bg=BG,
+            fg=MUTED,
+            font=FONT_HINT,
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", pady=(0, 7))
+
+        tree_frame = tk.Frame(
+            body, bg=BG, highlightbackground=BORDER, highlightthickness=1
+        )
+        tree_frame.pack(fill="x")
+        always_exempt = set(ALWAYS_EXEMPT_PROCESSES)
+        exceptions = [
+            p for p in self.cfg.exception_processes if p.lower() not in always_exempt
+        ]
+        self.tree_exceptions = ttk.Treeview(
+            tree_frame,
+            columns=("name",),
+            show="headings",
+            height=6,
+            selectmode="extended",
+        )
+        self.tree_exceptions.heading("name", text="Programm", anchor="w")
+        self.tree_exceptions.column("name", width=470, anchor="w")
+        scroll = ttk.Scrollbar(
+            tree_frame, orient="vertical", command=self.tree_exceptions.yview
+        )
+        self.tree_exceptions.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree_exceptions.pack(side="left", fill="x", expand=True)
+        for value in exceptions:
+            self.tree_exceptions.insert("", "end", values=(value,))
+
+        buttons = tk.Frame(body, bg=BG)
+        buttons.pack(fill="x", pady=(8, 0))
+        ttk.Button(
+            buttons,
+            text="Hinzufügen …",
+            command=lambda: self._add_process(self.tree_exceptions),
         ).pack(side="left")
         ttk.Button(
-            quick, text="Musik pausieren", command=lambda: self._call_filler("manual_pause")
-        ).pack(side="left", padx=(6, 0))
-        ttk.Button(quick, text="Log öffnen", command=self._open_log).pack(
-            side="left", padx=(6, 0)
+            buttons,
+            text="Entfernen",
+            command=lambda: self._remove_process(self.tree_exceptions),
+        ).pack(side="left", padx=(8, 0))
+
+        self.chk_system_sounds = ttk.Checkbutton(
+            body,
+            text="Windows-Systemtöne ignorieren",
+            variable=self.var_system_sounds,
+        )
+        self.chk_system_sounds.pack(anchor="w", pady=(10, 0))
+
+    def _build_audio_section(self, parent: tk.Frame) -> None:
+        body = self._section(parent, "Audio")
+        row = tk.Frame(body, bg=BG)
+        row.pack(fill="x")
+        row.columnconfigure(0, weight=1, uniform="audio")
+        row.columnconfigure(1, weight=1, uniform="audio")
+
+        col = tk.Frame(row, bg=BG)
+        col.grid(row=0, column=0, sticky="w")
+        tk.Label(col, text="Pegel-Schwelle", bg=BG, fg=TEXT, font=FONT).pack(
+            anchor="w"
+        )
+        self._spin(col, self.var_threshold, 0.0001, 0.5, 0.0005, 4).pack(
+            anchor="w", pady=(6, 0)
         )
 
-        row += 1
-        updates = ttk.LabelFrame(tab, text="Updates", padding=(12, 8))
-        updates.grid(row=row, column=0, columnspan=2, sticky="ew")
-        ttk.Checkbutton(
-            updates,
+        col = tk.Frame(row, bg=BG)
+        col.grid(row=0, column=1, sticky="w")
+        tk.Label(col, text="Abtastrate", bg=BG, fg=TEXT, font=FONT).pack(anchor="w")
+        box = tk.Frame(col, bg=BG)
+        box.pack(anchor="w", pady=(6, 0))
+        self._spin(box, self.var_poll, 0.1, 2.0, 0.05, 2).pack(side="left")
+        tk.Label(box, text="Sek.", bg=BG, fg=MUTED, font=FONT_HINT).pack(
+            side="left", padx=(7, 0)
+        )
+
+    def _build_system_section(self, parent: tk.Frame) -> None:
+        body = self._section(parent, "System & Updates")
+        self.chk_autostart = ttk.Checkbutton(
+            body,
+            text="Beim Anmelden automatisch starten",
+            variable=self.var_autostart,
+        )
+        self.chk_autostart.pack(anchor="w")
+        self.chk_auto_update = ttk.Checkbutton(
+            body,
             text="Automatisch nach Updates suchen und installieren",
             variable=self.var_auto_update,
-        ).pack(anchor="w")
-        ttk.Label(
-            updates,
-            text="Prüft beim Start und danach alle 6 Stunden auf GitHub Releases "
-            "und startet die App nach einem Update neu.",
-            style="Hint.TLabel",
-            wraplength=520,
-            justify="left",
-        ).pack(anchor="w", pady=(2, 8))
-        update_row = ttk.Frame(updates)
-        update_row.pack(fill="x")
+        )
+        self.chk_auto_update.pack(anchor="w", pady=(3, 0))
+
+        update_row = tk.Frame(body, bg=BG)
+        update_row.pack(fill="x", pady=(8, 0))
         self.btn_check_updates = ttk.Button(
             update_row, text="Jetzt nach Updates suchen", command=self._check_updates
         )
         self.btn_check_updates.pack(side="left")
-        ttk.Label(
-            update_row, textvariable=self.var_update_status, style="Hint.TLabel"
-        ).pack(side="left", padx=(10, 0))
-
-        row += 1
-        ttk.Label(
-            tab,
-            text="Die Einstellungen werden in config.json gespeichert. "
-            "Für den Alltag brauchst du die Datei nicht.",
-            style="Hint.TLabel",
-            wraplength=520,
+        tk.Label(
+            update_row,
+            textvariable=self.var_update_status,
+            bg=BG,
+            fg=MUTED,
+            font=FONT_HINT,
+            anchor="w",
             justify="left",
-        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(16, 0))
-        ttk.Button(tab, text="config.json öffnen", command=self._open_config).grid(
-            row=row + 1, column=0, columnspan=2, sticky="w", pady=(8, 0)
+            wraplength=260,
+        ).pack(side="left", padx=(12, 0))
+
+    def _build_tools_section(self, parent: tk.Frame) -> None:
+        body = self._section(parent, "Werkzeuge")
+        row = tk.Frame(body, bg=BG)
+        row.pack(fill="x")
+        ttk.Button(
+            row,
+            text="Musik starten",
+            command=lambda: self._call_filler("manual_play"),
+        ).pack(side="left")
+        ttk.Button(
+            row,
+            text="Musik pausieren",
+            command=lambda: self._call_filler("manual_pause"),
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(row, text="Log öffnen", command=self._open_log).pack(
+            side="left", padx=(8, 0)
         )
+        ttk.Button(
+            row,
+            text="config.json öffnen",
+            style="Link.TButton",
+            command=self._open_config,
+        ).pack(side="right")
+
+    # --------------------------------------------------------------- view switch
+
+    def _show_page(self, key: str, reposition: bool = False) -> None:
+        if key not in ("simple", "advanced"):
+            return
+        self._page_key = key
+        if key == "simple":
+            self._advanced_page.pack_forget()
+            self._simple_page.pack(fill="both", expand=True)
+        else:
+            self._simple_page.pack_forget()
+            self._advanced_page.pack(fill="both", expand=True)
+        self._apply_geometry(key, reposition=reposition)
+
+    def _apply_geometry(self, key: str, reposition: bool = False) -> None:
+        self.root.update_idletasks()
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = max(WINDOW_WIDTH, self.root.winfo_reqwidth())
+        if key == "advanced":
+            height = min(680, max(540, screen_h - 170))
+        else:
+            height = self.root.winfo_reqheight()
+        if not reposition and self.root.winfo_viewable():
+            x = self.root.winfo_x()
+            y = self.root.winfo_y()
+        else:
+            x = max(0, (screen_w - width) // 2)
+            y = max(0, (screen_h - height) // 2 - 30)
+        y = min(y, max(0, screen_h - height - 60))
+        self.root.geometry(f"{width}x{height}+{x}+{y}")
+
+    def _on_mousewheel(self, event) -> None:
+        if self._page_key != "advanced":
+            return
+        try:
+            steps = int(-event.delta / 120)
+            if steps:
+                self._adv_canvas.yview_scroll(steps, "units")
+        except tk.TclError:
+            pass
+
+    def _poll_status(self) -> None:
+        try:
+            status = getattr(self.filler, "status", "–")
+            self.var_status.set(status)
+            if self._status_dot is not None:
+                enabled = bool(getattr(self.filler, "enabled", True))
+                if not enabled or status == "Deaktiviert":
+                    color = "#6f8277"
+                elif status == "Musik läuft" or getattr(
+                    self.filler, "_auto_active", False
+                ):
+                    color = ACCENT
+                elif "Mikrofon" in status or status.startswith("Audio:"):
+                    color = "#e5ad45"
+                else:
+                    color = "#7fb397"
+                self._status_dot.itemconfigure("dot", fill=color)
+            self._poll_job = self.root.after(1000, self._poll_status)
+        except tk.TclError:
+            pass
 
     # ----------------------------------------------------------------- updates
 
@@ -675,7 +1165,8 @@ class SettingsWindow:
             return
         if self._update_busy:
             try:
-                self.root.after(100, self._poll_update_queue)
+                job = self.root.after(100, self._poll_update_queue)
+                self._update_jobs.add(job)
             except tk.TclError:
                 pass
 
@@ -757,6 +1248,8 @@ class SettingsWindow:
             self._finish_update_action("Update fehlgeschlagen.")
             messagebox.showerror("Update fehlgeschlagen", str(payload), parent=self.root)
 
+    # ----------------------------------------------------------------- actions
+
     def _call_filler(self, name: str) -> None:
         action = getattr(self.filler, name, None)
         if callable(action):
@@ -768,18 +1261,22 @@ class SettingsWindow:
         except Exception as exc:
             messagebox.showerror("Konnte nicht öffnen", str(exc), parent=self.root)
 
-    # ----------------------------------------------------------------- widgets
-
     def _spin(
-        self, parent, variable: tk.StringVar, low: float, high: float, step: float,
+        self,
+        parent: tk.Misc,
+        variable: tk.StringVar,
+        low: float,
+        high: float,
+        step: float,
         decimals: int,
+        width: int = 9,
     ) -> ttk.Spinbox:
         spin = ttk.Spinbox(
             parent,
             from_=low,
             to=high,
             increment=step,
-            width=10,
+            width=width,
             textvariable=variable,
         )
 
@@ -844,9 +1341,7 @@ class SettingsWindow:
         try:
             os.startfile(CONFIG_PATH)
         except Exception as exc:
-            messagebox.showerror(
-                "Konnte nicht öffnen", str(exc), parent=self.root
-            )
+            messagebox.showerror("Konnte nicht öffnen", str(exc), parent=self.root)
 
     # -------------------------------------------------------------------- data
 
@@ -860,7 +1355,11 @@ class SettingsWindow:
         return values
 
     def _read_number(
-        self, variable: tk.StringVar, label: str, low: float, high: float,
+        self,
+        variable: tk.StringVar,
+        label: str,
+        low: float,
+        high: float,
         decimals: int,
     ) -> float:
         try:
@@ -921,8 +1420,6 @@ class SettingsWindow:
             )
         new.validate()
         return new
-
-    # ----------------------------------------------------------------- actions
 
     def _save(self) -> None:
         try:
@@ -1011,26 +1508,24 @@ class SettingsWindow:
 
     def _close(self) -> None:
         try:
+            if self._poll_job is not None:
+                self.root.after_cancel(self._poll_job)
+                self._poll_job = None
+        except tk.TclError:
+            pass
+        try:
+            for job in list(self._update_jobs):
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+            self._update_jobs.clear()
+        except Exception:
+            pass
+        try:
             self.root.destroy()
         except tk.TclError:
             pass
-
-    # ------------------------------------------------------------------ layout
-
-    def _fix_size(self) -> None:
-        self.root.update_idletasks()
-        width = height = 0
-        for tab_id in self.notebook.tabs():
-            self.notebook.select(tab_id)
-            self.root.update_idletasks()
-            width = max(width, self.root.winfo_reqwidth())
-            height = max(height, self.root.winfo_reqheight())
-        self.notebook.select(0)
-        self.root.update_idletasks()
-
-        x = max(0, (self.root.winfo_screenwidth() - width) // 2)
-        y = max(0, (self.root.winfo_screenheight() - height) // 2 - 40)
-        self.root.geometry(f"{width}x{height}+{x}+{y}")
 
     def _flash(self) -> None:
         # Do not toggle -topmost here. On Windows that can make the window
@@ -1043,30 +1538,37 @@ class _ProcessDialog(tk.Toplevel):
     def __init__(self, parent, title: str, taken: set[str]):
         super().__init__(parent)
         self.title(title)
+        self.configure(bg=BG)
         self.resizable(False, False)
         self.result: str | None = None
 
-        frame = ttk.Frame(self, padding=(16, 14))
-        frame.pack(fill="both", expand=True)
+        outer = tk.Frame(self, bg=BG)
+        outer.pack(fill="both", expand=True, padx=20, pady=18)
 
-        ttk.Label(
-            frame, text="Programm auswählen oder Namen eintippen:"
+        tk.Label(
+            outer,
+            text="Programm auswählen oder Namen eintippen:",
+            bg=BG,
+            fg=TEXT,
+            font=FONT,
         ).pack(anchor="w")
         self.var = tk.StringVar()
         combo = ttk.Combobox(
-            frame,
+            outer,
             textvariable=self.var,
             values=_running_process_names(taken),
-            width=46,
+            width=44,
         )
-        combo.pack(fill="x", pady=(6, 12))
+        combo.pack(fill="x", pady=(8, 14))
         combo.focus_set()
 
-        buttons = ttk.Frame(frame)
+        buttons = tk.Frame(outer, bg=BG)
         buttons.pack(fill="x")
-        ttk.Button(buttons, text="Hinzufügen", command=self._ok).pack(side="right")
+        ttk.Button(
+            buttons, text="Hinzufügen", style="Accent.TButton", command=self._ok
+        ).pack(side="right")
         ttk.Button(buttons, text="Abbrechen", command=self._cancel).pack(
-            side="right", padx=(0, 6)
+            side="right", padx=(0, 8)
         )
 
         self.bind("<Return>", lambda _event: self._ok())
@@ -1080,12 +1582,14 @@ class _ProcessDialog(tk.Toplevel):
 
         self.transient(parent)
         self.grab_set()
+        self.after(20, lambda: _apply_dark_titlebar(self))
 
     def _ok(self) -> None:
         name = self.var.get().strip().lower()
         if not name:
             messagebox.showwarning(
-                "Kein Name", "Bitte ein Programm auswählen oder eintippen.",
+                "Kein Name",
+                "Bitte ein Programm auswählen oder eintippen.",
                 parent=self,
             )
             return
